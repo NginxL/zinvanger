@@ -111,14 +111,16 @@ export async function importDictionary(
         }
         signal?.throwIfAborted();
         const ready: DictionaryRecord = { ...staged, id, state: 'ready', termCount };
-        await db.transaction('rw', [db.dictionaries, db.terms, db.frequencies], async () => {
+        // Publish by flipping states only; deleting ~1M replaced rows inside this transaction would block lookups.
+        // A retired revision is invisible to lookups, and the next import of this title clears it if this delete fails.
+        const replaced = await db.transaction('rw', db.dictionaries, async () => {
             const previous = await db.dictionaries.where('title').equals(index.title).toArray();
-            const replaced = previous.filter((d) => d.state === 'ready').map((d) => d.id);
-            await db.terms.where('dictionaryId').anyOf(replaced).delete();
-            await db.frequencies.where('dictionaryId').anyOf(replaced).delete();
-            await db.dictionaries.bulkDelete(replaced);
+            const ids = previous.filter((d) => d.state === 'ready').map((d) => d.id);
+            await db.dictionaries.bulkUpdate(ids.map((key) => ({ key, changes: { state: 'staging' as const } })));
             await db.dictionaries.put(ready);
+            return ids;
         });
+        await deleteRevisions(db, replaced).catch(() => undefined);
         return ready;
     } catch (e) {
         // The next import of this title also clears these rows, so a failed cleanup loses nothing.

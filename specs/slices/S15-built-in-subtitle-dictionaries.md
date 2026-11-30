@@ -25,11 +25,11 @@ To look up a subtitle word, Zinvanger sends the text to a local Python bridge. T
 
 ### Matching rules
 
-- **Input.** A word-card lookup passes the cue text and the clicked UTF-16 span, on the first lookup and on retry. Passing the clicked word alone hides phrases like `op zoek`.
-- **Candidates.** Collect the exact clicked form, the case-folded form, and every contiguous multiword entry that covers the clicked span. Rank in three tiers, then by dictionary order: phrases with their own definitions, longest first; then the clicked word; then phrases that only redirect. This keeps `'s avonds` and `aan de hand` first, while `ging nach` (a form of `nachgehen`) and `ging na` (`nagaan`) rank below `gehen` and `gaan`. At the start of a line, the lowercase form outranks a capitalized exact match. In `wty-nl-nl`, `Het` and `De` have no entry, and `Ga`, `Kom`, and `Ja` match names. Keep the click's surface word for mining whatever entry wins.
+- **Input.** A word-card lookup passes the cue text and the clicked UTF-16 span, on the first lookup and on retry. Passing the clicked word alone hides phrases like `op zoek`. Punctuation between two words breaks a phrase.
+- **Candidates.** Collect the exact clicked form, the case-folded form, and every contiguous multiword entry that covers the clicked span. Rank in three tiers, then by dictionary order: phrases with their own definitions, longest first; then the clicked word; then phrases that only redirect. This keeps `'s avonds` and `aan de hand` first, while `ging nach` (a form of `nachgehen`) and `ging na` (`nagaan`) rank below `gehen` and `gaan`. At the start of a cue, or after a line break inside it, the lowercase form outranks a capitalized exact match. In `wty-nl-nl`, `Het` and `De` have no entry, and `Ga`, `Kom`, and `Ja` match names. Keep the click's surface word for mining whatever entry wins.
 - **Words.** Keep a leading apostrophe as part of the word, and treat `’` as `'`, so `'n`, `'t`, `'s avonds`, and `z’n` reach their entries. The current splitter turns `'s` into `s` and `'n` into `n`, which match alphabet letters. The click target and the annotation tokens use the same splitter.
-- **Inflections.** Follow a deinflection gloss one step to its target and show the target's definitions. Remove duplicate targets. Ignore targets that only redirect or have no definition, and show the clicked form as a miss when nothing remains. Never follow more than one step: `wty-nl-nl` has 1,788 pairs that redirect to each other, such as `goed` and `beter`. The lemma passed to Known is the clicked form when it has its own definitions, and otherwise the targets that have definitions. Marking `goed` Known therefore does not mark `beter`. Clicking `het` also does not mark the 57 pronouns its redirect glosses list.
-- **Other languages.** These rules are the same for every space-separated language and rely on the forms the dictionary lists. Keep word splitting behind one function so a language that needs its own rules can add them later without touching the rest.
+- **Inflections.** Follow a deinflection gloss one step to its target and show the target's definitions. Remove duplicate targets. Ignore targets that only redirect or have no definition, and show the clicked form as a miss when nothing remains. Never follow more than one step: `wty-nl-nl` has 1,788 pairs that redirect to each other, such as `goed` and `beter`. Known marks the headword of the meaning the learner selected, which defaults to the first. The dictionary cannot say which headword is the lemma: `heeft` and `kunt` have their own prose entries, and `zet`, `kom`, and `krijg` are both nouns and verb forms. S15.1 tried ranking a redirect target above the clicked form's own meanings. It raised the held-out first-meaning rate from 32 to 40 of 48 but sent `beter` to `beteren`, so own meanings stay first and the target is one click away. Marking `goed` Known does not mark `beter`.
+- **Other languages.** These rules are the same for every space-separated language and rely on the forms the dictionary lists. A leading apostrophe stays part of the word, so a word in single quotes (`'hallo'`) misses; no held-out line hit this. Keep word splitting behind one function so a language that needs its own rules can add them later without touching the rest.
 
 ## Design
 
@@ -68,7 +68,7 @@ Keep engine types behind the provider so the engine can change without rewriting
 
 Import into a staging revision. Publish it only after all supported banks validate and write successfully. Keep the prior usable revision on failure or cancellation. Reimporting the same dictionary revision is idempotent. An explicit replacement retains the enable and order settings. Ignore optional unsupported content while preserving usable definitions. Reject invalid metadata or malformed term banks with an actionable error.
 
-Bound decompression by each entry's declared size, plus a total cap. fflate stops at the declared size. The caps must admit the real archive: 27.6 MB zipped, about 332 MB unpacked, a 40 MB largest bank, and a ratio up to 13.4×.
+Bound decompression by each entry's declared size, plus a total cap. fflate stops at the declared size. The caps must admit the real archive: 27.6 MB zipped, about 332 MB unpacked, a 40 MB largest bank, and a ratio up to 14.0×. `wty-de-de` reaches 18.6× and 640 MB, so the caps are 128 MiB per entry, 2 GiB in total, and 100× for entries over 1 MiB.
 
 Invalidate lookup and annotation caches when the active dictionary revision, ordering, language, or provider changes. Ignore responses started under the previous selection.
 
@@ -78,20 +78,20 @@ Land S15.1, then S15.2, then S15.3. S15.3 uses the status and cue contracts in [
 
 ### S15.1. Import and look up dictionaries
 
-- [ ] Add the shared importer, storage schema, matching logic, and provider types in `common/`. Wire the browser storage owners in `client/` and the extension background. Keep imported data separate from learner vocabulary records.
-- [ ] Verify the real WTY Dutch-to-Dutch and Dutch-to-English ZIPs. Cover every matching rule above with the cases named there:
+- [x] Add the shared importer, storage schema, matching logic, and provider types in `common/term-dictionary/`. Keep imported data separate from learner vocabulary records. Wiring the storage owners in `client/` and the extension background moves to S15.2, where the word card first calls them.
+- [x] Verify the real WTY Dutch-to-Dutch and Dutch-to-English ZIPs. Cover every matching rule above with the cases named there:
     - `ging` and `liep`
     - `goed`/`beter`
     - line-initial `Het`, `Ga`, and `Ja`
     - `'s avonds`, `'n`, and `z’n`
     - `op zoek` and `aan de hand`
-- [ ] The spike tuned its rules on its own Dutch cases. Add a held-out set of real Dutch subtitle lines, and report first-meaning and offered rates on it before S15.2.
-- [ ] Cover dictionary attribution and examples, and the synthetic term-tag and frequency fixture. Exercise interruption, replacement, duplicate import, and malformed archives. Confirm that reopening storage yields the same entries.
+- [x] The spike tuned its rules on its own Dutch cases. Add a held-out set of real Dutch subtitle lines, and report first-meaning and offered rates on it before S15.2.
+- [x] Cover dictionary attribution and examples, and the synthetic term-tag and frequency fixture. Exercise interruption, replacement, duplicate import, and malformed archives. Confirm that reopening storage yields the same entries.
 - [ ] Before integrating with playback, record browser import wall time, peak memory, archive size, and lookup latency for the real ZIPs in a real browser with Dexie. Use this as the import and lookup baseline for S15.2.
 
 ### S15.2. Use built-in lookup in the word card
 
-- [ ] Add dictionary management and per-track provider and language settings through the existing local and extension-backed settings paths, with the extension version gate. Route `VideoPlayer.tsx` and extension `Binding` through the shared provider contract, passing the cue and clicked span. Adapt the existing Yomitan client to that contract. Reuse the living-subtitle controller for retry, stale-result handling, and mining, and extend its result to a sense list.
+- [ ] Wire the browser storage owners in `client/` and the extension background. Add dictionary management and per-track provider and language settings through the existing local and extension-backed settings paths, with the extension version gate. Route `VideoPlayer.tsx` and extension `Binding` through the shared provider contract, passing the cue and clicked span. Adapt the existing Yomitan client to that contract. Reuse the living-subtitle controller for retry, stale-result handling, and mining, and extend its result to a sense list.
 - [ ] Until S15.3 lands, render built-in tracks without annotations. Make `BuildAnnotations`, `TrackState`, and the Anki cache build skip built-in tracks, so no Yomitan request is made. Test that a built-in track with colorization enabled makes no request.
 - [ ] Import Dutch-to-Dutch and Dutch-to-English in the app. With the Yomitan extension disabled and the Python bridge stopped, click a Dutch subtitle word, switch meaning, and mine it. Verify both the local-file player and the Brave streaming overlay. Test external Yomitan separately with a pre-existing profile.
 - [ ] Measure click-to-definition latency on the same machine and subtitle sample with both providers. Proposed release targets are warm local lookup p95 under 100 ms and no playback stalls on the real imports. Record device, archive revision, cold and warm timings, and misses.
@@ -130,6 +130,10 @@ Land S15.1, then S15.2, then S15.3. S15.3 uses the status and cue contracts in [
     - The splitter drops leading apostrophes.
     - `BuildAnnotations` and `dictionary-db-anki` still call Yomitan for every track.
     - The web app can mix an extension-backed settings store with a local dictionary store.
+- 2026-11-30 S15.1 engine (`common/term-dictionary/`), gated test `WTY_DIR=<folder with the WTY ZIPs> pnpm --filter @project/common exec jest term-dictionary-wty`:
+    - Every case the matching rules name passes. The spike's 20 Dutch cases: 18 first, 20 offered, as in the spike.
+    - Held-out set: 48 clicks on lines from real Dutch lesson subtitles, labelled before the engine ran on them. 32 first and 47 offered; the miss is the abbreviation `ovt`. 14 of the 16 second-place results are inflected forms with their own entry, which the selected-meaning rule for Known covers.
+    - In Node, `wty-nl-nl` imported 920,930 rows in about 8 s and `wty-nl-en` 260,982 rows in about 5 s. Peak RSS was 1.8 GB including the test runner and an in-memory copy of every row. Warm in-memory lookup p95 was 0.1 ms.
 - Still waiting on implementation:
     - comparison against Yomitan on a fixed subtitle sample
     - the Dutch held-out set

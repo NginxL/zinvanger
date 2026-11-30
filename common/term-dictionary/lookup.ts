@@ -43,7 +43,7 @@ export interface SenseGroup {
 export interface Candidate {
     readonly form: string;
     readonly span: Span;
-    /** What Known marks: the form itself when it has definitions, otherwise its defined targets. */
+    /** The form itself when it has definitions, otherwise its defined targets. Known marks the selected sense's headword instead. */
     readonly lemmas: readonly string[];
     readonly senses: readonly SenseGroup[];
 }
