@@ -286,6 +286,15 @@ export default class SubtitleController {
         }
     }
 
+    private _restoreTokenSelection(selection: RestorableTokenSelection | undefined) {
+        if (!selection) return;
+        this.selectToken(selection.location, {
+            ...selection.options,
+            focusContainer: false,
+            scrollIntoView: false,
+        });
+    }
+
     private _tokenSelectionRoots(): HTMLElement[] {
         return [this.bottomSubtitlesElementOverlay.containerElement, this.topSubtitlesElementOverlay.containerElement]
             .filter((root): root is HTMLElement => root !== undefined)
@@ -509,6 +518,7 @@ export default class SubtitleController {
     }
 
     private _subtitleAnnotationsUpdated(updatedSubtitles: readonly IndexedSubtitleModel[]): void {
+        // Updating cached HTML can replace the selected token before the subtitles are refreshed.
         const tokenSelection = this._restorableTokenSelection();
         if (updatedSubtitles.length) {
             const htmls = this._buildSubtitlesHtml(updatedSubtitles);
@@ -546,9 +556,7 @@ export default class SubtitleController {
         };
         void browser.runtime.sendMessage(command);
         if (this.refreshCurrentSubtitle) this.refreshShowingSubtitles();
-        if (tokenSelection) {
-            this.selectToken(tokenSelection.location, { ...tokenSelection.options, focusContainer: false });
-        }
+        this._restoreTokenSelection(tokenSelection);
     }
 
     bind() {
@@ -649,9 +657,7 @@ export default class SubtitleController {
             this.showingOffset = undefined;
         }
 
-        if (tokenSelection) {
-            this.selectToken(tokenSelection.location, { ...tokenSelection.options, focusContainer: false });
-        }
+        this._restoreTokenSelection(tokenSelection);
     }
 
     private _renderSubtitles(

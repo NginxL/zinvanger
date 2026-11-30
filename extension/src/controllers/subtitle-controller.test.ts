@@ -25,6 +25,8 @@ describe('SubtitleController appearance rendering', () => {
         document.body.replaceChildren();
         jest.restoreAllMocks();
         jest.useRealTimers();
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+        Reflect.deleteProperty(globalThis, 'browser');
         Reflect.deleteProperty(document, 'fullscreenElement');
     });
 
@@ -347,7 +349,12 @@ describe('SubtitleController appearance rendering', () => {
         expect(document.querySelector('span[data-track="0"]')?.getAttribute('data-asb-subtitle-index')).toBe('0');
     });
 
-    it.each([false, true])('preserves the selection source after annotations update (auto-pause: %s)', (autoPause) => {
+    it.each([
+        { refresh: 'annotation update', autoPause: false },
+        { refresh: 'annotation update', autoPause: true },
+        { refresh: 'appearance change', autoPause: false },
+        { refresh: 'appearance change', autoPause: true },
+    ])('preserves selection without scrolling after $refresh (auto-pause: $autoPause)', ({ refresh, autoPause }) => {
         const controller = controllerForVideo();
         controller.dictionaryTrackSettings = makeDictionaryTracks(
             makeDictionaryTrack({ dictionaryColorizeSubtitles: true })
@@ -363,22 +370,30 @@ describe('SubtitleController appearance rendering', () => {
         controller.subtitles[0].tokenization!.tokens[0].status = TokenStatus.UNKNOWN;
         controller.cacheHtml();
         controller.playbackStateChanged({ timestampMs: 0, showingSubtitleIndexes: [0], paused: true });
+        const scrollIntoView = jest.fn();
+        Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
         expect(controller.selectToken({ subtitleIndex: 0, tokenStart: 0 }, { autoPause })).toBe(true);
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+        scrollIntoView.mockClear();
         const originalToken = document.querySelector(`.${ASB_TOKEN_SELECTED_CLASS}`);
         const focusedElement = document.createElement('button');
         document.body.append(focusedElement);
         focusedElement.focus();
+        (globalThis as any).browser = { runtime: { sendMessage: jest.fn() } };
 
-        controller.subtitles[0].tokenization!.tokens[0].status = TokenStatus.LEARNING;
-        controller.cacheHtml();
-        controller.refreshCurrentSubtitle = true;
-        controller.refreshShowingSubtitles();
+        if (refresh === 'annotation update') {
+            controller.subtitles[0].tokenization!.tokens[0].status = TokenStatus.LEARNING;
+            controller['_subtitleAnnotationsUpdated'](controller.subtitles);
+        } else {
+            controller.setSubtitleSettings({ ...defaultSettings, subtitleColor: '#0000ff' });
+        }
 
         const updatedToken = document.querySelector(`.${ASB_TOKEN_SELECTED_CLASS}`);
         expect(updatedToken).not.toBeNull();
         expect(updatedToken).not.toBe(originalToken);
         expect(document.getSelection()?.toString()).toBe('word');
         expect(document.activeElement).toBe(focusedElement);
+        expect(scrollIntoView).not.toHaveBeenCalled();
 
         expect(
             controller.selectToken({ subtitleIndex: 0, tokenStart: 0 }, { autoPause: true, onlyIfUnselected: true })
