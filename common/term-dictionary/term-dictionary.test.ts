@@ -240,6 +240,26 @@ describe('TermDictionary import', () => {
         ]);
     });
 
+    it('answers lookups during a replacement from one revision, then deletes the old revision database', async () => {
+        const name = `term-dictionary-test-${dbCount++}`;
+        await importBoth(new TermDictionaryDatabase(name));
+        // Reopened, as after a reload: no revision database is open yet when the lookups start.
+        const dictionary = new TermDictionary(new TermDictionaryDatabase(name));
+        const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const started: Promise<unknown>[] = [];
+        // Started on the last bank, just before the publish flips the catalog.
+        const onProgress = (done: number, count: number) =>
+            void (done === count && started.push(glossOf(dictionary), glossOf(dictionary)));
+        await dictionary.import(v2, { onProgress });
+        const glosses = [...(await Promise.all(started)), await glossOf(dictionary)];
+        expect(new Set(glosses.map((g) => JSON.stringify(g)))).toEqual(
+            new Set([JSON.stringify(['gaan: zich verplaatsen']), JSON.stringify(['nieuwe betekenis'])])
+        );
+        const names = (await indexedDB.databases()).map((d) => d.name);
+        expect(names).not.toContain(old.database);
+        expect(names).toContain((await dictionary.list()).find((d) => d.title === 'nl-nl')!.database);
+    });
+
     it('treats reimporting the same revision as a no-op', async () => {
         const dictionary = await importBoth();
         const before = await dictionary.list();
