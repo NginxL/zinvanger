@@ -11,33 +11,67 @@ export interface DictionaryRecord extends Omit<DictionaryIndex, 'sourceLanguage'
     readonly state: 'staging' | 'ready';
     readonly termCount: number;
     readonly importedAt: number;
-}
-
-interface TermRecord extends TermEntry {
-    readonly dictionaryId: number;
-}
-
-interface FrequencyRecord extends FrequencyEntry {
-    readonly dictionaryId: number;
+    /** The IndexedDB database holding this revision's rows. */
+    readonly database: string;
 }
 
 export interface FrequencyRow extends FrequencyEntry {
     readonly dictionary: string;
 }
 
-/** Separate from the learner's vocabulary `DictionaryDB`: imported data can be dropped and reimported. */
+class RevisionDatabase extends Dexie {
+    terms!: Table<TermEntry, number>;
+    frequencies!: Table<FrequencyEntry, number>;
+
+    constructor(name: string) {
+        super(name);
+        this.version(1).stores({ terms: '++, term', frequencies: '++, term' });
+    }
+}
+
+/**
+ * The catalog of imported revisions. Each revision's rows live in their own database, so dropping one is a
+ * database delete that never blocks lookups in the others. Separate from the learner's vocabulary `DictionaryDB`.
+ */
 export class TermDictionaryDatabase extends Dexie {
     dictionaries!: EntityTable<DictionaryRecord, 'id'>;
-    terms!: Table<TermRecord, number>;
-    frequencies!: Table<FrequencyRecord, number>;
+    private readonly revisions = new Map<string, RevisionDatabase>();
+    private readonly reads = new Set<Promise<unknown>>();
 
-    constructor(name = 'TermDictionaryDatabase') {
+    constructor(name = 'TermDictionary') {
         super(name);
-        this.version(1).stores({
-            dictionaries: '++id, title',
-            terms: '++, term, dictionaryId',
-            frequencies: '++, term, dictionaryId',
-        });
+        this.version(1).stores({ dictionaries: '++id, title' });
+    }
+
+    revision(database: string) {
+        let revision = this.revisions.get(database);
+        if (!revision) {
+            revision = new RevisionDatabase(database);
+            this.revisions.set(database, revision);
+        }
+        return revision;
+    }
+
+    /** Runs `read` over the ready revisions; a revision is dropped only after the reads that could see it settle. */
+    readReady<T>(read: (ready: DictionaryRecord[]) => Promise<T>): Promise<T> {
+        const done = this.dictionaries.toArray().then((all) => read(all.filter((d) => d.state === 'ready')));
+        const forget = () => this.reads.delete(done);
+        this.reads.add(done);
+        done.then(forget, forget);
+        return done;
+    }
+
+    /** Call only once `records` are no longer ready, so no new read opens them. */
+    async drop(records: readonly DictionaryRecord[]) {
+        if (records.length === 0) return;
+        await Promise.allSettled([...this.reads]);
+        for (const { id, database } of records) {
+            // Our own open handle would block the delete.
+            this.revisions.get(database)?.close();
+            this.revisions.delete(database);
+            await Dexie.delete(database);
+            await this.dictionaries.delete(id);
+        }
     }
 }
 
@@ -50,30 +84,16 @@ export interface ImportOptions {
 
 const BATCH_SIZE = 5000;
 
-async function deleteRevisions(db: TermDictionaryDatabase, ids: readonly number[]) {
-    if (ids.length === 0) return;
-    await db.transaction('rw', [db.dictionaries, db.terms, db.frequencies], async () => {
-        await db.terms.where('dictionaryId').anyOf(ids).delete();
-        await db.frequencies.where('dictionaryId').anyOf(ids).delete();
-        await db.dictionaries.bulkDelete([...ids]);
-    });
-}
-
-async function addInBatches<T>(
-    table: Table<T & { dictionaryId: number }, number>,
-    entries: readonly T[],
-    dictionaryId: number,
-    signal: AbortSignal | undefined
-) {
+async function addInBatches<T>(table: Table<T, number>, entries: readonly T[], signal: AbortSignal | undefined) {
     for (let i = 0; i < entries.length; i += BATCH_SIZE) {
         signal?.throwIfAborted();
-        await table.bulkAdd(entries.slice(i, i + BATCH_SIZE).map((entry) => ({ ...entry, dictionaryId })));
+        await table.bulkAdd(entries.slice(i, i + BATCH_SIZE));
     }
 }
 
 /**
- * Writes the archive as a staging revision, then publishes it in one transaction that removes the
- * previous ready revision of the same title. Failure or abort leaves the previous revision in place.
+ * Writes the archive into a new staging revision database, then publishes it by flipping catalog states in one
+ * small transaction and drops the previous revision's database. Failure or abort leaves the previous revision in place.
  */
 export async function importDictionary(
     db: TermDictionaryDatabase,
@@ -88,43 +108,46 @@ export async function importDictionary(
     const existing = await db.dictionaries.where('title').equals(index.title).toArray();
     const same = existing.find((d) => d.state === 'ready' && d.revision === index.revision);
     if (same) return same;
-    // Staging rows left by an import that was closed mid-way.
-    await deleteRevisions(
-        db,
-        existing.filter((d) => d.state === 'staging').map((d) => d.id)
-    );
+    // Revisions left by an import that was closed mid-way, or a replaced one whose drop failed.
+    await db.drop(existing.filter((d) => d.state === 'staging'));
     signal?.throwIfAborted();
 
-    const staged = { ...index, sourceLanguage, state: 'staging' as const, termCount: 0, importedAt: Date.now() };
-    const id = await db.dictionaries.add(staged);
+    const staged = await db.transaction('rw', db.dictionaries, async () => {
+        const fields = { ...index, sourceLanguage, state: 'staging' as const, termCount: 0, importedAt: Date.now() };
+        const id = await db.dictionaries.add({ ...fields, database: '' });
+        const record: DictionaryRecord = { ...fields, id, database: `${db.name}-${id}` };
+        await db.dictionaries.put(record);
+        return record;
+    });
     try {
+        const revision = db.revision(staged.database);
         let termCount = 0;
         let banksDone = 0;
         for (const bank of archive.banks()) {
             if (bank.kind === 'terms') {
-                await addInBatches(db.terms, bank.entries, id, signal);
+                await addInBatches(revision.terms, bank.entries, signal);
                 termCount += bank.entries.length;
             } else {
-                await addInBatches(db.frequencies, bank.entries, id, signal);
+                await addInBatches(revision.frequencies, bank.entries, signal);
             }
             onProgress?.(++banksDone, archive.bankCount);
         }
         signal?.throwIfAborted();
-        const ready: DictionaryRecord = { ...staged, id, state: 'ready', termCount };
-        // Publish by flipping states only; deleting ~1M replaced rows inside this transaction would block lookups.
-        // A retired revision is invisible to lookups, and the next import of this title clears it if this delete fails.
+        const ready: DictionaryRecord = { ...staged, state: 'ready', termCount };
         const replaced = await db.transaction('rw', db.dictionaries, async () => {
             const previous = await db.dictionaries.where('title').equals(index.title).toArray();
-            const ids = previous.filter((d) => d.state === 'ready').map((d) => d.id);
-            await db.dictionaries.bulkUpdate(ids.map((key) => ({ key, changes: { state: 'staging' as const } })));
-            await db.dictionaries.put(ready);
-            return ids;
+            const retired = previous
+                .filter((d) => d.state === 'ready')
+                .map((d) => ({ ...d, state: 'staging' as const }));
+            await db.dictionaries.bulkPut([...retired, ready]);
+            return retired;
         });
-        await deleteRevisions(db, replaced).catch(() => undefined);
+        // The next import of this title drops a retired revision if this fails.
+        await db.drop(replaced).catch(() => undefined);
         return ready;
     } catch (e) {
-        // The next import of this title also clears these rows, so a failed cleanup loses nothing.
-        await deleteRevisions(db, [id]).catch(() => undefined);
+        // The next import of this title also drops it, so a failed cleanup loses nothing.
+        await db.drop([staged]).catch(() => undefined);
         throw e;
     }
 }
@@ -132,28 +155,35 @@ export async function importDictionary(
 export const listDictionaries = (db: TermDictionaryDatabase) => db.dictionaries.toArray();
 
 export async function removeDictionary(db: TermDictionaryDatabase, title: string) {
-    const ids = await db.dictionaries.where('title').equals(title).primaryKeys();
-    await deleteRevisions(db, ids);
-}
-
-async function readyTitles(db: TermDictionaryDatabase) {
-    const ready = (await db.dictionaries.toArray()).filter((d) => d.state === 'ready');
-    return new Map(ready.map((d) => [d.id, d.title]));
+    const retired = await db.transaction('rw', db.dictionaries, async () => {
+        const records = await db.dictionaries.where('title').equals(title).toArray();
+        const staging = records.map((d) => ({ ...d, state: 'staging' as const }));
+        await db.dictionaries.bulkPut(staging);
+        return staging;
+    });
+    await db.drop(retired);
 }
 
 /** Reads ready revisions only; the lookup filters and orders them by the requested dictionaries. */
 export async function termSource(db: TermDictionaryDatabase): Promise<TermSource> {
-    const titles = await readyTitles(db);
     return {
         async get(terms) {
             const found = new Map<string, TermRow[]>();
             if (terms.length === 0) return found;
-            for (const { dictionaryId, ...entry } of await db.terms.where('term').anyOf(terms).toArray()) {
-                const dictionary = titles.get(dictionaryId);
-                if (dictionary === undefined) continue;
-                const rows = found.get(entry.term) ?? [];
-                rows.push({ ...entry, dictionary });
-                found.set(entry.term, rows);
+            const perRevision = await db.readReady((ready) =>
+                Promise.all(
+                    ready.map(async ({ title, database }) =>
+                        (await db.revision(database).terms.where('term').anyOf(terms).toArray()).map((entry) => ({
+                            ...entry,
+                            dictionary: title,
+                        }))
+                    )
+                )
+            );
+            for (const row of perRevision.flat()) {
+                const rows = found.get(row.term) ?? [];
+                rows.push(row);
+                found.set(row.term, rows);
             }
             return found;
         },
@@ -165,10 +195,17 @@ export async function readFrequencies(
     terms: readonly string[],
     dictionaries: readonly string[]
 ): Promise<FrequencyRow[]> {
-    const titles = await readyTitles(db);
-    const rows = await db.frequencies.where('term').anyOf(terms).toArray();
-    return rows
-        .map(({ dictionaryId, ...entry }) => ({ ...entry, dictionary: titles.get(dictionaryId) ?? '' }))
-        .filter((row) => dictionaries.includes(row.dictionary))
-        .sort((a, b) => dictionaries.indexOf(a.dictionary) - dictionaries.indexOf(b.dictionary));
+    const perRevision = await db.readReady((ready) =>
+        Promise.all(
+            ready
+                .filter((d) => dictionaries.includes(d.title))
+                .map(async ({ title, database }) =>
+                    (await db.revision(database).frequencies.where('term').anyOf(terms).toArray()).map((entry) => ({
+                        ...entry,
+                        dictionary: title,
+                    }))
+                )
+        )
+    );
+    return perRevision.flat().sort((a, b) => dictionaries.indexOf(a.dictionary) - dictionaries.indexOf(b.dictionary));
 }
