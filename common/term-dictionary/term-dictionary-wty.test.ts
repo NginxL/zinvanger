@@ -1,0 +1,161 @@
+/** @jest-environment node */
+// Real WTY Dutch archives. Run with WTY_DIR set to the folder holding wty-nl-nl.zip and wty-nl-en.zip.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { asbLog } from '@project/common/util/log';
+import { beforeAll, describe, expect, it } from '@jest/globals';
+import { lookup } from '@project/common/term-dictionary/lookup';
+import type { Candidate, LookupResult, TermRow, TermSource } from '@project/common/term-dictionary/lookup';
+import { openArchive } from '@project/common/term-dictionary/archive';
+import heldOut from '@project/common/term-dictionary/fixtures/nl-held-out.json';
+
+const dir = process.env.WTY_DIR;
+const dictionaries = ['wty-nl-nl', 'wty-nl-en'];
+
+// The spike's Dutch click cases: [line, clicked word, acceptable first lemmas].
+const devCases: [string, string, string][] = [
+    ['Ik ging naar huis.', 'ging', 'gaan'],
+    ['Hij liep weg.', 'liep', 'lopen|weglopen'],
+    ['Het is goed.', 'Het', 'het'],
+    ['De kat slaapt.', 'De', 'de'],
+    ['Ga je mee?', 'Ga', 'gaan'],
+    ['Ja, dat klopt.', 'Ja', 'ja'],
+    ['Kom hier!', 'Kom', 'komen'],
+    ["Ik werk 's avonds.", "'s", "'s avonds"],
+    ["Ik heb 'n idee.", "'n", "'n"],
+    ['Het is z’n eigen schuld.', 'z’n', "z'n"],
+    ['Ik ben op zoek naar haar.', 'op', 'op zoek|op zoek naar'],
+    ['Ik ben op zoek naar haar.', 'zoek', 'op zoek|zoek|zoeken'],
+    ['Wat is er aan de hand?', 'aan', 'aan de hand'],
+    ['Dat is beter.', 'beter', 'goed|beter'],
+    ['Ze hebben twee handen.', 'handen', 'hand'],
+    ['Ik heb het gedaan.', 'gedaan', 'doen|gedaan'],
+    ['We zijn gegaan.', 'gegaan', 'gaan'],
+    ['Hij zei niets.', 'zei', 'zeggen'],
+    ['Ze werkten hard.', 'werkten', 'werken'],
+    ['Het huisje is klein.', 'huisje', 'huis|huisje'],
+];
+
+function memorySource(rowsByTerm: Map<string, TermRow[]>): TermSource {
+    return {
+        async get(terms) {
+            return new Map(terms.filter((t) => rowsByTerm.has(t)).map((t) => [t, rowsByTerm.get(t)!]));
+        },
+    };
+}
+
+const click = (source: TermSource, cue: string, word: string) => {
+    const start = cue.indexOf(word);
+    if (start < 0) throw new Error(`${word} is not in ${cue}`);
+    return lookup(source, { cue, span: { start, end: start + word.length }, dictionaries });
+};
+
+const candidates = (result: LookupResult): readonly Candidate[] => (result.kind === 'found' ? result.candidates : []);
+
+function score(result: LookupResult, expected: string) {
+    const accepted = expected.split('|');
+    const [top] = candidates(result);
+    const first = top !== undefined && (accepted.includes(top.form) || accepted.includes(top.senses[0].headword));
+    const offered = candidates(result).some(
+        (c) => accepted.includes(c.form) || c.senses.some((s) => accepted.includes(s.headword))
+    );
+    return { first, offered, top: top && `${top.form} -> ${top.senses[0].headword}` };
+}
+
+async function report(source: TermSource, name: string, cases: { line: string; word: string; expected: string }[]) {
+    const rows = [];
+    for (const { line, word, expected } of cases) {
+        rows.push({ word, expected, ...score(await click(source, line, word), expected) });
+    }
+    const first = rows.filter((r) => r.first).length;
+    const offered = rows.filter((r) => r.offered).length;
+    asbLog(
+        'term-dictionary',
+        `${name}: first ${first}/${rows.length}, offered ${offered}/${rows.length}\n` +
+            rows
+                .filter((r) => !r.first)
+                .map(
+                    (r) =>
+                        `  ${r.offered ? 'offered' : 'MISSING'} ${r.word} (want ${r.expected}) got ${r.top ?? 'miss'}`
+                )
+                .join('\n')
+    );
+    return { first, offered, total: rows.length };
+}
+
+(dir ? describe : describe.skip)('WTY Dutch archives', () => {
+    let source: TermSource;
+
+    beforeAll(() => {
+        const rowsByTerm = new Map<string, TermRow[]>();
+        let peakRss = process.memoryUsage().rss;
+        const timings = [];
+        for (const dictionary of dictionaries) {
+            const started = performance.now();
+            const archive = openArchive(new Uint8Array(readFileSync(path.join(dir!, `${dictionary}.zip`))));
+            let rows = 0;
+            for (const bank of archive.banks()) {
+                if (bank.kind !== 'terms') continue;
+                for (const entry of bank.entries) {
+                    const list = rowsByTerm.get(entry.term);
+                    const row = { ...entry, dictionary: archive.index.title };
+                    if (list) list.push(row);
+                    else rowsByTerm.set(entry.term, [row]);
+                }
+                rows += bank.entries.length;
+                peakRss = Math.max(peakRss, process.memoryUsage().rss);
+            }
+            timings.push(`${dictionary}: ${rows} rows in ${Math.round(performance.now() - started)} ms`);
+        }
+        asbLog(
+            'term-dictionary',
+            `${timings.join(', ')}; peak RSS ${Math.round(peakRss / 2 ** 20)} MB (sampled per bank)`
+        );
+        source = memorySource(rowsByTerm);
+    }, 600_000);
+
+    it('resolves the cases the spec names', async () => {
+        const top = async (line: string, word: string) => candidates(await click(source, line, word))[0];
+        expect((await top('Ik ging naar huis.', 'ging')).lemmas).toEqual(['gaan']);
+        expect((await top('Hij liep weg.', 'liep')).lemmas).toContain('lopen');
+        const beter = await top('Dat is beter.', 'beter');
+        expect(beter.lemmas).toEqual(['beter']);
+        expect(beter.senses.some((s) => s.headword === 'goed' && s.via === 'beter')).toBe(true);
+        expect((await top('Het is goed.', 'goed')).lemmas).toEqual(['goed']);
+        expect((await top('Het is goed.', 'Het')).form).toBe('het');
+        expect((await top('Ga je mee?', 'Ga')).form).toBe('ga');
+        expect((await top('Ga je mee?', 'Ga')).lemmas).toContain('gaan');
+        expect((await top('Ja, dat klopt.', 'Ja')).form).toBe('ja');
+        expect((await top("Ik werk 's avonds.", "'s")).form).toBe("'s avonds");
+        expect((await top("Ik heb 'n idee.", "'n")).form).toBe("'n");
+        expect((await top('Het is z’n eigen schuld.', 'z’n')).form).toBe("z'n");
+        const zoek = candidates(await click(source, 'Ik ben op zoek naar haar.', 'zoek')).map((c) => c.form);
+        expect(zoek).toContain('op zoek');
+        expect((await top('Wat is er aan de hand?', 'aan')).form).toBe('aan de hand');
+    });
+
+    it('reports the spike cases and the held-out set', async () => {
+        const dev = await report(
+            source,
+            'spike nl cases',
+            devCases.map(([line, word, expected]) => ({ line, word, expected }))
+        );
+        const held = await report(source, 'held-out nl', heldOut.cases);
+        expect(dev.offered).toBe(dev.total);
+        expect(held.total).toBeGreaterThanOrEqual(40);
+
+        const latencies = [];
+        for (let i = 0; i < 5; i++) {
+            for (const { line, word } of heldOut.cases) {
+                const started = performance.now();
+                await click(source, line, word);
+                latencies.push(performance.now() - started);
+            }
+        }
+        latencies.sort((a, b) => a - b);
+        asbLog(
+            'term-dictionary',
+            `warm in-memory lookup p95 ${latencies[Math.floor(latencies.length * 0.95)].toFixed(2)} ms`
+        );
+    });
+});

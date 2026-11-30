@@ -1,0 +1,331 @@
+/** @jest-environment node */
+import 'fake-indexeddb/auto';
+import { describe, expect, it } from '@jest/globals';
+import { strToU8, zipSync } from 'fflate';
+import { openArchive, TermDictionary, TermDictionaryDatabase } from '@project/common/term-dictionary';
+import type { LookupResult } from '@project/common/term-dictionary';
+
+let dbCount = 0;
+const newDb = () => new TermDictionaryDatabase(`term-dictionary-test-${dbCount++}`);
+
+const zip = (files: Record<string, unknown>) =>
+    zipSync(Object.fromEntries(Object.entries(files).map(([name, json]) => [name, strToU8(JSON.stringify(json))])));
+const index = (overrides: object = {}) => ({
+    title: 'nl-nl',
+    format: 3,
+    revision: '1',
+    sourceLanguage: 'nl',
+    targetLanguage: 'nl',
+    ...overrides,
+});
+const row = (term: string, glosses: unknown[], definitionTags = '', termTags = '') => [
+    term,
+    '',
+    definitionTags,
+    '',
+    0,
+    glosses,
+    0,
+    termTags,
+];
+const to = (lemma: string) => [lemma, ['v']];
+
+const example = {
+    type: 'structured-content',
+    content: [
+        { tag: 'ol', content: [{ tag: 'li', content: 'duidt bevestiging aan' }] },
+        {
+            tag: 'details',
+            data: { content: 'details-entry-examples' },
+            content: [
+                { tag: 'summary', content: '1 voorbeeld' },
+                { tag: 'div', data: { content: 'example-sentence' }, content: 'Heeft hij dat gezegd? Ja.' },
+            ],
+        },
+        { tag: 'div', data: { content: 'attribution' }, content: 'Wiktionary, CC BY-SA' },
+    ],
+};
+
+const nlNl = zip({
+    'index.json': index(),
+    'term_bank_1.json': [
+        row('gaan', ['gaan: zich verplaatsen'], 'verb'),
+        row('ging', [to('gaan')]),
+        row('ga', [to('gaan')]),
+        row('Ga', ['jongensnaam'], 'name'),
+        row('ja', [example], 'adv'),
+        row('Ja', ['een naam'], 'name'),
+        row('het', ['lidwoord']),
+        row('goed', ['niet slecht', to('beter')]),
+        row('beter', ['meer goed', to('goed')]),
+        row('heen', [to('weer')]),
+        row('weer', [to('heen')]),
+        row('zus', [to('nergens')]),
+    ],
+    'term_bank_2.json': [
+        row("'s avonds", ['in de avond']),
+        row("'s", ['des']),
+        row("'n", ['een']),
+        row("z'n", ['zijn']),
+        row('op zoek', ['bezig met zoeken']),
+        row('op', ['boven']),
+        row('zoek', [to('zoeken')]),
+        row('zoeken', ['proberen te vinden']),
+        row('aan de hand', ['aan het gebeuren']),
+        row('aan', ['vast']),
+        row('ging na', [to('nagaan')]),
+        row('nagaan', ['controleren']),
+    ],
+});
+const nlEn = zip({
+    'index.json': index({ title: 'nl-en', targetLanguage: 'en' }),
+    'term_bank_1.json': [row('gaan', ['to go'], 'verb')],
+});
+
+async function importBoth(db = newDb()) {
+    const dictionary = new TermDictionary(db);
+    await dictionary.import(nlNl);
+    await dictionary.import(nlEn);
+    return dictionary;
+}
+
+const click = (dictionary: TermDictionary, cue: string, word: string, dictionaries = ['nl-nl', 'nl-en']) => {
+    const start = cue.indexOf(word);
+    if (start < 0) throw new Error(`${word} is not in ${cue}`);
+    return dictionary.lookup({ cue, span: { start, end: start + word.length }, dictionaries });
+};
+
+const summary = (result: LookupResult) =>
+    result.kind === 'miss'
+        ? result
+        : result.candidates.map((c) => ({
+              form: c.form,
+              lemmas: c.lemmas,
+              senses: c.senses.map((s) => `${s.dictionary}:${s.headword}${s.via ? `<${s.via}` : ''}`),
+          }));
+
+const forms = (result: LookupResult) => (result.kind === 'found' ? result.candidates.map((c) => c.form) : []);
+
+describe('TermDictionary lookup', () => {
+    it('follows a deinflection gloss and orders senses by dictionary', async () => {
+        const dictionary = await importBoth();
+        expect(summary(await click(dictionary, 'Ik ging naar huis.', 'ging'))).toEqual([
+            { form: 'ging', lemmas: ['gaan'], senses: ['nl-nl:gaan<ging', 'nl-en:gaan<ging'] },
+        ]);
+        expect(summary(await click(dictionary, 'Ik ging naar huis.', 'ging', ['nl-en', 'nl-nl']))).toEqual([
+            { form: 'ging', lemmas: ['gaan'], senses: ['nl-en:gaan<ging', 'nl-nl:gaan<ging'] },
+        ]);
+    });
+
+    it('matches only the requested dictionaries', async () => {
+        const dictionary = await importBoth();
+        expect(summary(await click(dictionary, 'Wij gaan.', 'gaan', ['nl-en']))).toEqual([
+            { form: 'gaan', lemmas: ['gaan'], senses: ['nl-en:gaan'] },
+        ]);
+        expect(await click(dictionary, 'Wij gaan.', 'gaan', ['de-de'])).toEqual({ kind: 'miss', word: 'gaan' });
+    });
+
+    it('follows one step through a pair that redirects to each other, and Known keeps the clicked lemma', async () => {
+        const dictionary = await importBoth();
+        expect(summary(await click(dictionary, 'Dat is beter.', 'beter'))).toEqual([
+            { form: 'beter', lemmas: ['beter'], senses: ['nl-nl:beter', 'nl-nl:goed<beter'] },
+        ]);
+        expect(summary(await click(dictionary, 'Het is goed.', 'goed'))).toEqual([
+            { form: 'goed', lemmas: ['goed'], senses: ['nl-nl:goed', 'nl-nl:beter<goed'] },
+        ]);
+    });
+
+    it('treats redirect-only loops and dangling targets as a miss', async () => {
+        const dictionary = await importBoth();
+        expect(await click(dictionary, 'Heen en weer.', 'Heen')).toEqual({ kind: 'miss', word: 'Heen' });
+        expect(await click(dictionary, 'Mijn zus.', 'zus')).toEqual({ kind: 'miss', word: 'zus' });
+    });
+
+    it('ranks the lowercase form first at the start of a line only', async () => {
+        const dictionary = await importBoth();
+        expect(summary(await click(dictionary, 'Ga je mee?', 'Ga'))).toEqual([
+            { form: 'ga', lemmas: ['gaan'], senses: ['nl-nl:gaan<ga', 'nl-en:gaan<ga'] },
+            { form: 'Ga', lemmas: ['Ga'], senses: ['nl-nl:Ga'] },
+        ]);
+        expect(forms(await click(dictionary, 'Hallo,\nJa, dat klopt.', 'Ja'))).toEqual(['ja', 'Ja']);
+        expect(forms(await click(dictionary, 'Zij heet Ja.', 'Ja'))).toEqual(['Ja', 'ja']);
+        expect(summary(await click(dictionary, 'Het is goed.', 'Het'))).toEqual([
+            { form: 'het', lemmas: ['het'], senses: ['nl-nl:het'] },
+        ]);
+    });
+
+    it('keeps a leading apostrophe and reads ’ as an apostrophe', async () => {
+        const dictionary = await importBoth();
+        const cue = "Ik werk 's avonds.";
+        const result = await click(dictionary, cue, "'s");
+        expect(forms(result)).toEqual(["'s avonds", "'s"]);
+        expect(result.kind === 'found' && result.candidates[0].span).toEqual({ start: 8, end: 17 });
+        expect(forms(await click(dictionary, "Ik heb 'n idee.", "'n"))).toEqual(["'n"]);
+        expect(forms(await click(dictionary, 'Het is z’n schuld.', 'z’n'))).toEqual(["z'n"]);
+    });
+
+    it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
+        const dictionary = await importBoth();
+        expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
+            { form: 'op zoek', lemmas: ['op zoek'], senses: ['nl-nl:op zoek'] },
+            { form: 'zoek', lemmas: ['zoeken'], senses: ['nl-nl:zoeken<zoek'] },
+        ]);
+        expect(forms(await click(dictionary, 'Wat is er aan de hand?', 'aan'))).toEqual(['aan de hand', 'aan']);
+        expect(summary(await click(dictionary, 'Ik ging na wat er was.', 'ging'))).toEqual([
+            { form: 'ging', lemmas: ['gaan'], senses: ['nl-nl:gaan<ging', 'nl-en:gaan<ging'] },
+            { form: 'ging na', lemmas: ['nagaan'], senses: ['nl-nl:nagaan<ging na'] },
+        ]);
+        expect(forms(await click(dictionary, 'Ik ben op, zoek naar haar.', 'zoek'))).toEqual(['zoek']);
+    });
+
+    it('reports a miss for an unknown word or a click outside a word', async () => {
+        const dictionary = await importBoth();
+        expect(await click(dictionary, 'Een fiets.', 'fiets')).toEqual({ kind: 'miss', word: 'fiets' });
+        expect(await click(dictionary, 'Ja, dat klopt.', ',')).toEqual({ kind: 'miss', word: ',' });
+    });
+
+    it('keeps structured content, examples and attribution in the glosses', async () => {
+        const dictionary = await importBoth();
+        const result = await click(dictionary, 'Zij zei ja.', 'ja');
+        expect(result.kind === 'found' && result.candidates[0].senses[0]).toEqual({
+            headword: 'ja',
+            dictionary: 'nl-nl',
+            definitionTags: 'adv',
+            termTags: '',
+            glosses: [example],
+        });
+    });
+
+    it('reads term tags and rank-based frequencies', async () => {
+        const dictionary = new TermDictionary(newDb());
+        const record = await dictionary.import(
+            zip({
+                'index.json': index({ title: 'freq', frequencyMode: 'rank-based' }),
+                'term_bank_1.json': [row('huis', ['woning'], 'noun', 'common')],
+                'term_meta_bank_1.json': [
+                    ['huis', 'freq', 120],
+                    ['huis', 'freq', { value: 7, displayValue: '7★' }],
+                    ['huis', 'pitch', { reading: 'huis', pitches: [] }],
+                ],
+            })
+        );
+        expect(record.frequencyMode).toBe('rank-based');
+        const result = await click(dictionary, 'Een huis.', 'huis', ['freq']);
+        expect(result.kind === 'found' && result.candidates[0].senses[0].termTags).toBe('common');
+        expect(await dictionary.frequencies(['huis'], ['freq'])).toEqual([
+            { term: 'huis', value: 120, dictionary: 'freq' },
+            { term: 'huis', value: 7, displayValue: '7★', dictionary: 'freq' },
+        ]);
+    });
+});
+
+describe('TermDictionary import', () => {
+    const v2 = zip({
+        'index.json': index({ revision: '2' }),
+        'term_bank_1.json': [row('gaan', ['nieuwe betekenis'])],
+        'term_bank_2.json': [row('ging', [to('gaan')])],
+    });
+    const glossOf = async (dictionary: TermDictionary) => {
+        const result = await click(dictionary, 'Wij gaan.', 'gaan', ['nl-nl']);
+        return result.kind === 'found' ? result.candidates[0].senses[0].glosses : result;
+    };
+
+    it('replaces the previous revision of the same title', async () => {
+        const dictionary = await importBoth();
+        await dictionary.import(v2);
+        expect(await glossOf(dictionary)).toEqual(['nieuwe betekenis']);
+        expect((await dictionary.list()).map((d) => [d.title, d.revision, d.state])).toEqual([
+            ['nl-en', '1', 'ready'],
+            ['nl-nl', '2', 'ready'],
+        ]);
+    });
+
+    it('treats reimporting the same revision as a no-op', async () => {
+        const dictionary = await importBoth();
+        const before = await dictionary.list();
+        expect(await dictionary.import(nlNl)).toEqual(before.find((d) => d.title === 'nl-nl'));
+        expect(await dictionary.list()).toEqual(before);
+    });
+
+    it('keeps the previous revision when an import is aborted', async () => {
+        const dictionary = await importBoth();
+        const controller = new AbortController();
+        await expect(
+            dictionary.import(v2, { signal: controller.signal, onProgress: () => controller.abort() })
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        expect(await glossOf(dictionary)).toEqual(['gaan: zich verplaatsen']);
+        expect((await dictionary.list()).map((d) => [d.title, d.revision, d.state])).toEqual([
+            ['nl-nl', '1', 'ready'],
+            ['nl-en', '1', 'ready'],
+        ]);
+    });
+
+    it('rejects a malformed term bank with its location and keeps the previous revision', async () => {
+        const dictionary = await importBoth();
+        const malformed = zip({
+            'index.json': index({ revision: '2' }),
+            'term_bank_1.json': [row('gaan', ['nieuwe betekenis'])],
+            'term_bank_2.json': [['ging', '', '', '', 'not a score', [], 0, '']],
+        });
+        await expect(dictionary.import(malformed)).rejects.toThrow('term_bank_2.json row 1: score must be a number');
+        expect(await glossOf(dictionary)).toEqual(['gaan: zich verplaatsen']);
+        expect(await dictionary.list()).toHaveLength(2);
+    });
+
+    it('rejects unsupported formats and archives that are not dictionaries', async () => {
+        const dictionary = new TermDictionary(newDb());
+        await expect(dictionary.import(zip({ 'index.json': index({ format: 2 }) }))).rejects.toThrow(
+            'dictionary format 2 is not supported'
+        );
+        await expect(dictionary.import(zip({ 'readme.json': {} }))).rejects.toThrow('index.json is missing');
+        await expect(dictionary.import(strToU8('not a zip'))).rejects.toThrow('Not a readable ZIP archive');
+    });
+
+    it('asks for a language when the archive does not name one', async () => {
+        const dictionary = new TermDictionary(newDb());
+        const bare = zip({
+            'index.json': index({ sourceLanguage: undefined }),
+            'term_bank_1.json': [row('gaan', ['to go'])],
+        });
+        await expect(dictionary.import(bare)).rejects.toThrow('choose its language');
+        expect((await dictionary.import(bare, { language: 'nl' })).sourceLanguage).toBe('nl');
+    });
+
+    it('removes every revision of a title', async () => {
+        const dictionary = await importBoth();
+        await dictionary.remove('nl-nl');
+        expect((await dictionary.list()).map((d) => d.title)).toEqual(['nl-en']);
+        expect(await click(dictionary, 'Een fiets.', 'Een', ['nl-nl'])).toEqual({ kind: 'miss', word: 'Een' });
+    });
+
+    it('yields the same entries after reopening the database', async () => {
+        const name = `term-dictionary-test-${dbCount++}`;
+        const first = await importBoth(new TermDictionaryDatabase(name));
+        const before = await click(first, 'Ik ging naar huis.', 'ging');
+        const reopened = new TermDictionary(new TermDictionaryDatabase(name));
+        expect(await click(reopened, 'Ik ging naar huis.', 'ging')).toEqual(before);
+        expect(await reopened.list()).toEqual(await first.list());
+    });
+});
+
+describe('openArchive limits', () => {
+    const bank = zip({ 'index.json': index(), 'term_bank_1.json': [row('gaan', ['x'.repeat(2 ** 21)])] });
+    const limits = { maxEntryBytes: 2 ** 30, maxTotalBytes: 2 ** 30, maxRatio: 100 };
+
+    it('rejects an entry over the size limit before inflating it', () => {
+        expect(() => openArchive(bank, { ...limits, maxEntryBytes: 2 ** 20 })).toThrow(
+            /term_bank_1.json unpacks to \d+ bytes/
+        );
+    });
+
+    it('rejects archives over the total limit', () => {
+        expect(() => openArchive(bank, { ...limits, maxTotalBytes: 2 ** 20, maxRatio: 10_000 })).toThrow(
+            'over the 1048576 byte limit'
+        );
+    });
+
+    it('rejects a large entry compressed beyond the ratio limit', () => {
+        expect(() => openArchive(bank, limits)).toThrow('compressed more than 100x');
+        expect(openArchive(bank, { ...limits, maxRatio: 10_000 }).index.title).toBe('nl-nl');
+    });
+});
