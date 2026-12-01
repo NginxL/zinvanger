@@ -1935,3 +1935,30 @@ describe('BuildAnnotations public boundary', () => {
         consoleError.mockRestore();
     });
 });
+
+describe('built-in tracks', () => {
+    it('make no Yomitan request with colorization and i+1 on, until S15.3 gives them annotations', async () => {
+        const settings = {
+            dictionaryColorizeSubtitles: true,
+            dictionaryAnkiDecks: ['Dutch'],
+            dictionaryAnkiWordFields: ['Word'],
+        };
+        const requests = async (dictionaryProvider: 'yomitan' | 'builtIn') => {
+            const fetcher = makeFetcher();
+            const { build, settings: all } = makeBuild(
+                makeDictionaryTracks(makeDictionaryTrack({ ...settings, dictionaryProvider })),
+                fetcher
+            );
+            build.updateSettings(all);
+            build.setSubtitles([makeSubtitle({ index: 0 })], { shouldReset: true, sources: [] });
+            await build.buildInitial();
+            await jest.advanceTimersByTimeAsync(1000);
+            return jest.mocked(fetcher.fetch).mock.calls.length;
+        };
+        expect(await requests('yomitan')).toBeGreaterThan(0); // the same settings do reach Yomitan
+        expect(await requests('builtIn')).toBe(0);
+
+        const builtIn = makeDictionaryTrack({ ...settings, dictionaryProvider: 'builtIn' });
+        expect(ankiVocabularySource('http://anki', builtIn, 0)).toBeUndefined(); // the Anki cache build skips it
+    });
+});

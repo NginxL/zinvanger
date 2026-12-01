@@ -497,7 +497,14 @@ export enum TokenFrequencyAnnotation {
     NEVER = 'NEVER',
 }
 
+/**
+ * Annotations, i+1 and the Anki cache read words through Yomitan. Built-in tracks get them in S15.3; until then they
+ * are off, so a built-in track never sends text to Yomitan.
+ */
+const analyzedByYomitan = (dt: DictionaryTrack) => dt.dictionaryProvider !== 'builtIn';
+
 export function dictionaryTrackEnabled(dt: DictionaryTrack): boolean {
+    if (!analyzedByYomitan(dt)) return false;
     return (
         dictionaryPlaybackFeatures.some((feature) =>
             dictionaryPlaybackFeatureEnabled(dt.dictionaryPlaybackConfig, feature)
@@ -513,7 +520,12 @@ export function dictionaryTrackEnabled(dt: DictionaryTrack): boolean {
 
 /** i+1 cues on the main track need its tokens and statuses, even with every visual annotation off. */
 export function iPlusOneActive(dt: DictionaryTrack, track: number): boolean {
-    return track === 0 && dt.dictionaryAnkiDecks.length > 0 && dt.dictionaryAnkiWordFields.length > 0;
+    return (
+        analyzedByYomitan(dt) &&
+        track === 0 &&
+        dt.dictionaryAnkiDecks.length > 0 &&
+        dt.dictionaryAnkiWordFields.length > 0
+    );
 }
 
 /** The track is tokenized: for visual annotations or the main track's i+1 cue. */
@@ -559,6 +571,7 @@ export function ankiVocabularySource(ankiConnectUrl: string, dt: DictionaryTrack
 }
 
 export function dictionaryStatusCollectionEnabled(dt: DictionaryTrack, options: { includeStates: boolean }): boolean {
+    if (!analyzedByYomitan(dt)) return false;
     const { includeStates } = options;
     if (dt.dictionaryPlaybackConfig.fastForward.rateByComprehension.enabled) return true;
     for (const feature of [...dictionaryPlaybackFeatures, 'selectOnPause'] as const) {
