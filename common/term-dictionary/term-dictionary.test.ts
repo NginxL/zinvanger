@@ -3,7 +3,8 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it } from '@jest/globals';
 import { strToU8, zipSync } from 'fflate';
 import { openArchive, TermDictionary, TermDictionaryDatabase } from '@project/common/term-dictionary';
-import type { LookupResult } from '@project/common/term-dictionary';
+import type { LookupResult, TermSource } from '@project/common/term-dictionary';
+import { lookup } from '@project/common/term-dictionary/lookup';
 
 let dbCount = 0;
 const newDb = () => new TermDictionaryDatabase(`term-dictionary-test-${dbCount++}`);
@@ -195,6 +196,54 @@ describe('TermDictionary lookup', () => {
             'op zoek',
             'zoek',
         ]);
+    });
+
+    it('breaks phrase ties left to right and keeps the lowercase line-start form first', async () => {
+        const dictionary = new TermDictionary(newDb());
+        await dictionary.import(
+            zip({ 'index.json': index({ title: 'names' }), 'term_bank_1.json': [row('Zoek op', ['een titel'])] })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'phrases' }),
+                'term_bank_1.json': [
+                    row('b c', ['bc']),
+                    row('c d', ['cd']),
+                    row('a a', ['aa']),
+                    row('zoek op', ['opzoeken']),
+                ],
+            })
+        );
+        const order = ['names', 'phrases'];
+        expect(forms(await click(dictionary, 'Dus b c d.', 'c', order))).toEqual(['b c', 'c d']);
+        const middle = await dictionary.lookup({
+            language: 'nl',
+            cue: 'a a a',
+            span: { start: 2, end: 3 },
+            dictionaries: order,
+        });
+        expect(middle.kind === 'found' && middle.candidates.map((c) => c.span)).toEqual([{ start: 0, end: 3 }]);
+        expect(forms(await click(dictionary, 'Zoek op internet.', 'Zoek', order))).toEqual(['zoek op', 'Zoek op']);
+    });
+
+    it('looks up phrases no longer than the longest headword, and never over 16 words', async () => {
+        expect((await new TermDictionary(newDb()).import(nlNl)).maxTermWords).toBe(3);
+        const cue = Array.from({ length: 800 }, (_, i) => `w${i}`).join(' ');
+        const start = cue.indexOf(' w400 ') + 1;
+        const requested = async (maxTermWords: number) => {
+            const terms: string[] = [];
+            const source: TermSource = {
+                maxTermWords,
+                get: async (keys) => {
+                    terms.push(...keys);
+                    return new Map();
+                },
+            };
+            await lookup(source, { cue, span: { start, end: start + 4 }, dictionaries: ['nl-nl'] });
+            return { keys: terms.length, longest: Math.max(...terms.map((t) => t.split(' ').length)) };
+        };
+        expect(await requested(3)).toEqual({ keys: 6, longest: 3 });
+        expect(await requested(40)).toEqual({ keys: 136, longest: 16 });
     });
 
     it('offers long phrases, unifies apostrophes, and skips glosses without text', async () => {

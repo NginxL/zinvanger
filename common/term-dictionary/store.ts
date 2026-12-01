@@ -11,7 +11,7 @@ export interface DictionaryRecord extends Omit<DictionaryIndex, 'sourceLanguage'
     readonly sourceLanguage: string;
     readonly state: 'staging' | 'ready';
     readonly termCount: number;
-    readonly maxTermLength?: number;
+    readonly maxTermWords: number;
     readonly importedAt: number;
     /** The IndexedDB database holding this revision's rows. */
     readonly database: string;
@@ -118,7 +118,14 @@ async function importLocked(
     signal?.throwIfAborted();
 
     const staged = await db.transaction('rw', db.dictionaries, async () => {
-        const fields = { ...index, sourceLanguage, state: 'staging' as const, termCount: 0, importedAt: Date.now() };
+        const fields = {
+            ...index,
+            sourceLanguage,
+            state: 'staging' as const,
+            termCount: 0,
+            maxTermWords: 0,
+            importedAt: Date.now(),
+        };
         const id = await db.dictionaries.add({ ...fields, database: '' });
         const record: DictionaryRecord = { ...fields, id, database: `${db.name}-${id}` };
         await db.dictionaries.put(record);
@@ -126,21 +133,21 @@ async function importLocked(
     });
     const revision = new RevisionDatabase(staged.database);
     try {
-        let maxTermLength = 0;
+        let maxTermWords = 0;
         let termCount = 0;
         let banksDone = 0;
         for (const bank of archive.banks()) {
             if (bank.kind === 'terms') {
                 await addInBatches(revision.terms, bank.entries, signal);
                 termCount += bank.entries.length;
-                for (const entry of bank.entries) maxTermLength = Math.max(maxTermLength, entry.term.length);
+                for (const { term } of bank.entries) maxTermWords = Math.max(maxTermWords, term.split(' ').length);
             } else {
                 await addInBatches(revision.frequencies, bank.entries, signal);
             }
             onProgress?.(++banksDone, archive.bankCount);
         }
         signal?.throwIfAborted();
-        const ready: DictionaryRecord = { ...staged, state: 'ready', termCount, maxTermLength };
+        const ready: DictionaryRecord = { ...staged, state: 'ready', termCount, maxTermWords };
         revision.close();
         await navigator.locks.request(db.catalogLock, async () => {
             signal?.throwIfAborted();
@@ -208,9 +215,7 @@ async function readRevision<T>(record: DictionaryRecord, read: (revision: Revisi
 
 export function termSource(ready: readonly DictionaryRecord[]): TermSource {
     return {
-        maxTermLength: ready.every((d) => d.maxTermLength !== undefined)
-            ? ready.reduce((longest, d) => Math.max(longest, d.maxTermLength!), 0)
-            : undefined,
+        maxTermWords: ready.reduce((most, d) => Math.max(most, d.maxTermWords), 0),
         async get(terms) {
             const found = new Map<string, TermRow[]>();
             if (terms.length === 0) return found;

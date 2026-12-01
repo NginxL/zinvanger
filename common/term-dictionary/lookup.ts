@@ -7,7 +7,8 @@ export interface TermRow extends TermEntry {
 
 /** The storage seam: Dexie in the app, a Map in tests and probes. */
 export interface TermSource {
-    readonly maxTermLength?: number;
+    /** The most words in one headword; phrases longer than this are not looked up. */
+    readonly maxTermWords?: number;
     get(terms: readonly string[]): Promise<ReadonlyMap<string, readonly TermRow[]>>;
 }
 
@@ -79,6 +80,17 @@ interface Form {
     readonly span: Span;
 }
 
+interface Phrase extends Form {
+    readonly words: number;
+    /** Index of the first word. */
+    readonly start: number;
+    /** 0 for the lowercased line-start form, 1 for the form as written. */
+    readonly exact: number;
+}
+
+// shortcut: phrases over 16 words are never offered (wty-nl-nl's longest headword has 14); raise it for a dictionary with longer ones.
+const MAX_PHRASE_WORDS = 16;
+
 export async function lookup(source: TermSource, { cue, span, dictionaries }: LookupRequest): Promise<LookupResult> {
     const words = splitWords(cue);
     const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
@@ -88,33 +100,24 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
 
     const word = normalizeTerm(clicked.text);
     const lower = word.toLowerCase();
-    const wordForms: Form[] = (lineStart(ci) ? [lower, word] : [word, lower]).map((form) => ({
+    const wordForms: Form[] = [...new Set(lineStart(ci) ? [lower, word] : [word, lower])].map((form) => ({
         form,
         span: { start: clicked.start, end: clicked.end },
     }));
-    // Contiguous runs covering the click, longest first. Punctuation between words breaks a run.
-    const phrases: Form[] = [];
-    const maxLength = source.maxTermLength ?? Infinity;
+    // Contiguous runs covering the click. Punctuation between words breaks a run.
+    const phrases: Phrase[] = [];
+    const maxWords = Math.min(source.maxTermWords ?? MAX_PHRASE_WORDS, MAX_PHRASE_WORDS);
     const joinsPrevious = (i: number) => cue.slice(words[i - 1].end, words[i].start).trim() === '';
-    let leftLength = clicked.text.length;
-    for (let start = ci; start >= 0; start--) {
-        if (start < ci) {
-            leftLength += words[start].text.length + 1;
-            if (leftLength > maxLength || !joinsPrevious(start + 1)) break;
-        }
-        let length = leftLength;
-        for (let end = ci; end < words.length; end++) {
-            if (end > ci) {
-                length += words[end].text.length + 1;
-                if (length > maxLength || !joinsPrevious(end)) break;
-            }
-            if (start === end) continue;
+    for (let start = ci; start >= 0 && ci - start < maxWords; start--) {
+        if (start < ci && !joinsPrevious(start + 1)) break;
+        for (let end = Math.max(ci, start + 1); end < words.length && end - start < maxWords; end++) {
+            if (end > ci && !joinsPrevious(end)) break;
             const parts = words.slice(start, end + 1).map((w) => normalizeTerm(w.text));
-            const span = { start: words[start].start, end: words[end].end };
+            const phrase = { span: { start: words[start].start, end: words[end].end }, words: parts.length, start };
             if (lineStart(start)) {
-                phrases.push({ form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), span });
+                phrases.push({ ...phrase, form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), exact: 0 });
             }
-            phrases.push({ form: parts.join(' '), span });
+            phrases.push({ ...phrase, form: parts.join(' '), exact: 1 });
         }
     }
 
@@ -166,24 +169,26 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         return { form, span, lemmas: ownLemma ? [form] : defined, senses };
     };
 
-    const resolveDistinct = (forms: Form[]) => {
-        const seen = new Set<string>();
-        return forms.flatMap((f) => {
-            if (seen.has(f.form)) return [];
-            seen.add(f.form);
-            const candidate = resolve(f);
-            return candidate.senses.length > 0 ? [candidate] : [];
-        });
-    };
-    const phraseCandidates = resolveDistinct(phrases).sort(
+    const resolved = phrases.flatMap((phrase) => {
+        const candidate = resolve(phrase);
+        if (candidate.senses.length === 0) return [];
+        const own = hasDefinitions(rowsOf(phrase.form));
+        return [{ ...phrase, candidate, own, dictionary: order.get(candidate.senses[0].dictionary)! }];
+    });
+    // Both case forms of a span rank by the span's best dictionary, so the lowercased line-start form stays first.
+    const spanOf = (p: (typeof resolved)[number]) => `${p.own} ${p.span.start} ${p.span.end}`;
+    const best = new Map<string, number>();
+    for (const p of resolved) best.set(spanOf(p), Math.min(best.get(spanOf(p)) ?? Infinity, p.dictionary));
+    resolved.sort(
         (a, b) =>
-            b.form.split(' ').length - a.form.split(' ').length ||
-            order.get(a.senses[0].dictionary)! - order.get(b.senses[0].dictionary)!
+            b.words - a.words || best.get(spanOf(a))! - best.get(spanOf(b))! || a.start - b.start || a.exact - b.exact
     );
+    const seen = new Set<string>();
+    const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
     const candidates = [
-        ...phraseCandidates.filter((c) => c.senses[0].via === undefined),
-        ...resolveDistinct(wordForms),
-        ...phraseCandidates.filter((c) => c.senses[0].via !== undefined),
+        ...ranked.filter((p) => p.own).map((p) => p.candidate),
+        ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
+        ...ranked.filter((p) => !p.own).map((p) => p.candidate),
     ];
     return candidates.length > 0 ? { kind: 'found', candidates } : { kind: 'miss', word: clicked.text };
 }
