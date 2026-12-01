@@ -63,6 +63,8 @@ import type {
     SidePanelLocation,
     AckTabsMessage,
     BrowserFeatures,
+    TermDictionaryListMessage,
+    TermDictionaryLookupMessage,
 } from '@project/common';
 import { asbError } from '@project/common/util/log';
 import { buildSubtitleTracks } from '@project/common/util';
@@ -101,6 +103,8 @@ import gt from 'semver/functions/gt';
 import { isFirefox } from '@project/common/browser-detection';
 import project from '@project/common/project';
 import { isMobile } from 'react-device-detect';
+import { unwrapResponse } from '@project/common/term-dictionary/client';
+import type { TermDictionaryClient, TermDictionaryResponse } from '@project/common/term-dictionary/client';
 
 export interface ExtensionMessage {
     data: Message;
@@ -291,6 +295,30 @@ export default class ChromeExtension {
 
     get supportsDictionary() {
         return this.installed && gte(this.version, '1.14.0');
+    }
+
+    /** The extension owns imported dictionaries and answers list and lookup requests for them. */
+    get supportsBuiltInDictionaries() {
+        return this.installed && gte(this.version, '1.27.0');
+    }
+
+    /** The extension's imported dictionaries. Imports stay in the extension: a ZIP is too large to relay. */
+    readonly termDictionaries: TermDictionaryClient = {
+        location: 'extension',
+        list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
+        lookup: ({ cue, span, language }) =>
+            this._termDictionaryRequest({ command: 'term-dictionary-lookup', cue, span, language }),
+    };
+
+    private async _termDictionaryRequest<T>(
+        message: Omit<TermDictionaryListMessage, 'messageId'> | Omit<TermDictionaryLookupMessage, 'messageId'>
+    ): Promise<T> {
+        const messageId = uuidv4();
+        window.postMessage({ sender: 'asbplayerv2', message: { ...message, messageId } });
+        const response = await this._createResponsePromise<TermDictionaryResponse<T>>(messageId, 10_000).catch(
+            () => undefined
+        );
+        return unwrapResponse(response);
     }
 
     /** The extension's Anki cache reads the known-word source and reports a completed build for i+1 cues. */

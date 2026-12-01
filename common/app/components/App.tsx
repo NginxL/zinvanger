@@ -90,6 +90,7 @@ import { StyledEngineProvider } from '@mui/material/styles';
 import { useServiceWorker } from '@project/common/app/hooks/use-service-worker';
 import NeedRefreshDialog from '@project/common/app/components/NeedRefreshDialog';
 import type { DictionaryProvider } from '@project/common/dictionary-db';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { LogProvider } from '@project/common/util/log';
 import { isFirefox } from '@project/common/browser-detection';
 import type { StatisticsOverlayProps } from '@project/common/components/StatisticsOverlay';
@@ -176,6 +177,7 @@ async function extractDropFileHandles(items: DataTransferItemList): Promise<File
 
 interface RenderVideoProps {
     searchParams: URLSearchParams;
+    termDictionaries?: TermDictionaryClient;
     supportsDictionaryPlayback: boolean;
     settingsProvider: SettingsProvider;
     dictionaryProvider: DictionaryProvider;
@@ -295,6 +297,8 @@ interface Props {
     logoUrl: string;
     settingsProvider: SettingsProvider;
     dictionaryProvider: DictionaryProvider;
+    /** Imported dictionaries, or undefined where Built-in is unavailable. */
+    termDictionaries?: TermDictionaryClient;
     logProvider: LogProvider;
     settings: AsbplayerSettings;
     globalState?: GlobalState;
@@ -315,6 +319,7 @@ function App({
     origin,
     logoUrl,
     dictionaryProvider,
+    termDictionaries,
     logProvider,
     settingsProvider,
     settings,
@@ -1951,6 +1956,7 @@ function App({
                                 searchParams={searchParams}
                                 settingsProvider={settingsProvider}
                                 dictionaryProvider={dictionaryProvider}
+                                termDictionaries={termDictionaries}
                                 settings={settings}
                                 extension={extension}
                                 miningContext={miningContext}

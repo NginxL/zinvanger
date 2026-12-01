@@ -101,6 +101,8 @@ import type {
     VideoDisappearedMessage,
     VideoHeartbeatMessage,
     VideoToExtensionCommand,
+    TermDictionaryCommand,
+    TermDictionaryLookupMessage,
     IndexedSubtitleModel,
     SaveTokenLocalMessage,
     DictionaryBuildAnkiCacheStateMessage,
@@ -125,8 +127,14 @@ import { SubtitleReader } from '@project/common/subtitle-reader';
 import AnkiUiController from '@project/extension/src/controllers/anki-ui-controller';
 import LivingSubtitleHost from '@/controllers/living-subtitle-host';
 import { Yomitan } from '@project/common/yomitan';
-import { lookUpWithYomitan, minedDefinition } from '@project/common/living-subtitle/living-subtitle-controller';
+import {
+    lookUpWithYomitan,
+    minedDefinition,
+    wordLookupSourceOf,
+} from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
+import { unwrapResponse } from '@project/common/term-dictionary/client';
+import type { LookupResult } from '@project/common/term-dictionary';
 import type {
     WordLookupRequest,
     LivingSubtitleMineOutcome,
@@ -273,6 +281,7 @@ export default class Binding {
     readonly livingSubtitleHost?: LivingSubtitleHost;
     private pendingLivingSubtitleMine?: PendingLivingSubtitleMine;
     private _livingSubtitleYomitan?: { readonly url: string; readonly yomitan: Yomitan };
+    private _wordLookupSource?: string;
     private _seekDurationMs = 3000;
     private _speedChangeStep = 0.1;
     private _lastProfile?: string;
@@ -1630,6 +1639,12 @@ export default class Binding {
         this.subtitleController.surroundingSubtitlesTimeRadius = currentSettings.surroundingSubtitlesTimeRadius;
         this.subtitleController.autoCopyCurrentSubtitle = currentSettings.autoCopyCurrentSubtitle;
         this.subtitleController.dictionaryTrackSettings = currentSettings.dictionaryTracks;
+        const wordLookupSource = wordLookupSourceOf(currentSettings);
+        // A meaning looked up under the previous provider, language or dictionaries must not stay on screen.
+        if (this._wordLookupSource !== undefined && this._wordLookupSource !== wordLookupSource) {
+            this.livingSubtitleHost?.controller.closeWord();
+        }
+        this._wordLookupSource = wordLookupSource;
         this.subtitleController.ankiConnectUrl = currentSettings.ankiConnectUrl;
         this.subtitleController.setAdaptiveWordVisibilityEnabled(
             currentSettings.subtitleVisibility === SubtitleVisibility.whenDue
@@ -1898,6 +1913,14 @@ export default class Binding {
     /** The meanings of a main-track word from the dictionaries set for subtitle track 1; no model tokens. */
     private async _lookUpWord({ cue, span, retry }: WordLookupRequest) {
         const dt = (await this.settings.getSingle('dictionaryTracks'))[0];
+        if (dt?.dictionaryProvider === 'builtIn') {
+            // The background owns the extension's dictionary store; a streaming site's origin must not open one.
+            const command: TermDictionaryCommand<TermDictionaryLookupMessage> = {
+                sender: 'asbplayer-term-dictionary',
+                message: { command: 'term-dictionary-lookup', cue, span, language: dt.dictionaryLanguage },
+            };
+            return unwrapResponse<LookupResult>(await browser.runtime.sendMessage(command).catch(() => undefined));
+        }
         const url = dt?.dictionaryYomitanUrl?.trim();
         if (!dt || !url) throw new Error('noDictionary');
         if (retry || this._livingSubtitleYomitan?.url !== url) {

@@ -10,9 +10,8 @@ import {
     TermDictionaryDatabase,
 } from '@project/common/term-dictionary/store';
 import type { DictionaryRecord, FrequencyRow, ImportOptions } from '@project/common/term-dictionary/store';
+import type { DictionaryEntry, DictionarySelection } from '@project/common/term-dictionary/selection';
 
-export { openArchive, defaultArchiveLimits, type ArchiveLimits } from '@project/common/term-dictionary/archive';
-export type { DictionaryIndex } from '@project/common/term-dictionary/format';
 export { splitWords } from '@project/common/term-dictionary/lookup';
 export type {
     Candidate,
@@ -20,29 +19,49 @@ export type {
     LookupResult,
     SenseGroup,
     Span,
-    TermRow,
-    TermSource,
     Word,
 } from '@project/common/term-dictionary/lookup';
-export { TermDictionaryDatabase } from '@project/common/term-dictionary/store';
-export type { DictionaryRecord, FrequencyRow, ImportOptions } from '@project/common/term-dictionary/store';
+export { MissingLanguageError } from '@project/common/term-dictionary/store';
+export { selectDictionaries } from '@project/common/term-dictionary/selection';
+export type { DictionaryEntry, DictionarySelection } from '@project/common/term-dictionary/selection';
+export type { FrequencyRow, ImportOptions } from '@project/common/term-dictionary/store';
 
-export interface LookupRequest extends MatchRequest {
-    readonly language: string;
-}
+export type LookupRequest = Omit<MatchRequest, 'dictionaries'> & DictionarySelection;
 
 /** Imported Yomitan term dictionaries and lookups over them. */
 export class TermDictionary {
-    constructor(private readonly db = new TermDictionaryDatabase()) {}
+    private readonly db: TermDictionaryDatabase;
 
-    /** Throws on a malformed or oversized archive; the previous revision of the same title stays usable. */
-    async import(bytes: Uint8Array, options?: ImportOptions): Promise<DictionaryRecord> {
-        return importDictionary(this.db, openArchive(bytes), options);
+    /** `name` separates test stores; the app uses the default. */
+    constructor(name?: string) {
+        this.db = new TermDictionaryDatabase(name);
     }
 
-    /** Every revision in the catalog, whatever its state. */
-    list(): Promise<DictionaryRecord[]> {
-        return this.db.dictionaries.toArray();
+    /**
+     * Throws on a malformed or oversized archive, or `MissingLanguageError`; the previous revision of the same title
+     * stays usable.
+     */
+    async import(bytes: Uint8Array, options?: ImportOptions): Promise<DictionaryEntry> {
+        return entryOf(await importDictionary(this.db, openArchive(bytes), options), 'ready');
+    }
+
+    /** One entry per title, in import order. */
+    async list(): Promise<DictionaryEntry[]> {
+        const records = await this.db.dictionaries.toArray();
+        const held = new Set((await navigator.locks.query()).held?.map((lock) => lock.name));
+        const byTitle = new Map<string, DictionaryEntry>();
+        for (const record of records) {
+            if (record.state === 'retired') continue;
+            const current = byTitle.get(record.title);
+            if (record.state === 'ready') {
+                byTitle.set(record.title, entryOf(record, 'ready'));
+            } else if (current?.status !== 'ready') {
+                // A staging revision whose title nobody holds was left by an import that stopped.
+                const importing = held.has(this.db.titleLock(record.title));
+                byTitle.set(record.title, entryOf(record, importing ? 'importing' : 'failed'));
+            }
+        }
+        return [...byTitle.values()];
     }
 
     /**
@@ -62,7 +81,16 @@ export class TermDictionary {
         return this.db.readReady(request.language, request.dictionaries, (ready) => lookup(termSource(ready), request));
     }
 
-    frequencies(terms: readonly string[], dictionaries: readonly string[], language: string): Promise<FrequencyRow[]> {
+    frequencies(terms: readonly string[], { language, dictionaries }: DictionarySelection): Promise<FrequencyRow[]> {
         return readFrequencies(this.db, terms, dictionaries, language);
     }
 }
+
+const entryOf = (record: DictionaryRecord, status: DictionaryEntry['status']): DictionaryEntry => ({
+    title: record.title,
+    revision: record.revision,
+    sourceLanguage: record.sourceLanguage,
+    targetLanguage: record.targetLanguage,
+    attribution: record.attribution,
+    status,
+});

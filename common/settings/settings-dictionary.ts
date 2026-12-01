@@ -631,6 +631,10 @@ export enum ApplyStrategy {
 export const dictionaryYomitanParsers = ['scanning-parser', 'mecab'] as const;
 export type DictionaryYomitanParser = (typeof dictionaryYomitanParsers)[number];
 
+export const lookupProviders = ['yomitan', 'builtIn'] as const;
+/** Where a track looks words up: the external Yomitan bridge, or dictionaries imported into Zinvanger. */
+export type LookupProvider = (typeof lookupProviders)[number];
+
 export const dictionaryAnkiTreatSuspendedNormal = 'NORMAL' as const;
 export type DictionaryAnkiTreatSuspended = TokenStatus | typeof dictionaryAnkiTreatSuspendedNormal;
 
@@ -644,6 +648,9 @@ export interface DictionaryTrack {
     readonly dictionaryTokenMatchStrategy: TokenMatchStrategy;
     readonly dictionaryMatchAcrossScripts: boolean;
     readonly dictionaryTokenMatchStrategyPriority: TokenMatchStrategyPriority;
+    readonly dictionaryProvider: LookupProvider;
+    /** The subtitle language: built-in lookup uses only dictionaries whose source language equals it. */
+    readonly dictionaryLanguage: string;
     readonly dictionaryYomitanUrl: string;
     readonly dictionaryYomitanParser: DictionaryYomitanParser;
     readonly dictionaryYomitanScanLength: number;
@@ -671,8 +678,19 @@ export interface DictionaryTrack {
     readonly dictionaryPlaybackConfig: DictionaryPlaybackConfig;
 }
 
+/** An imported dictionary's place in lookups. Keyed by title, so a re-import keeps its place and switch. */
+export interface TermDictionarySetting {
+    readonly title: string;
+    readonly enabled: boolean;
+}
+
 export interface DictionarySettings {
     readonly dictionaryTracks: DictionaryTrack[];
+}
+
+export interface TermDictionarySettings {
+    /** Imported dictionaries in display and lookup order. */
+    readonly termDictionaries: TermDictionarySetting[];
 }
 
 const dictionaryTrackComparators: FieldComparators<DictionaryTrack> = {
@@ -683,6 +701,8 @@ const dictionaryTrackComparators: FieldComparators<DictionaryTrack> = {
     dictionaryTokenMatchStrategy: (a, b) => a === b,
     dictionaryMatchAcrossScripts: (a, b) => a === b,
     dictionaryTokenMatchStrategyPriority: (a, b) => a === b,
+    dictionaryProvider: (a, b) => a === b,
+    dictionaryLanguage: (a, b) => a === b,
     dictionaryYomitanUrl: (a, b) => a === b,
     dictionaryYomitanParser: (a, b) => a === b,
     dictionaryYomitanScanLength: (a, b) => a === b,
@@ -725,6 +745,8 @@ const dictionaryTrackRenderOnlyComparators: FieldComparators<DictionaryTrack> = 
     dictionaryTokenMatchStrategy: () => false,
     dictionaryMatchAcrossScripts: () => false,
     dictionaryTokenMatchStrategyPriority: () => false,
+    dictionaryProvider: () => false,
+    dictionaryLanguage: () => false,
     dictionaryYomitanUrl: () => false,
     dictionaryYomitanParser: () => false,
     dictionaryYomitanScanLength: () => false,
@@ -831,6 +853,8 @@ const defaultDictionaryTrackSettings: DictionaryTrack = {
     dictionaryTokenMatchStrategy: TokenMatchStrategy.ANY_FORM_COLLECTED,
     dictionaryMatchAcrossScripts: true,
     dictionaryTokenMatchStrategyPriority: TokenMatchStrategyPriority.EXACT,
+    dictionaryProvider: 'yomitan',
+    dictionaryLanguage: '',
     dictionaryYomitanUrl: `http://${project.services.yomitan.host}:${project.services.yomitan.port}`,
     dictionaryYomitanParser: 'scanning-parser',
     dictionaryYomitanScanLength: 16,
@@ -996,6 +1020,9 @@ export const ensureDictionaryTracksConsistency = (
         if (dt.dictionaryMatchAcrossScripts === undefined) {
             (dt as any).dictionaryMatchAcrossScripts = baseTrack.dictionaryMatchAcrossScripts;
         }
+        // Existing profiles keep external Yomitan until the learner switches.
+        if (dt.dictionaryProvider === undefined) (dt as any).dictionaryProvider = baseTrack.dictionaryProvider;
+        if (dt.dictionaryLanguage === undefined) (dt as any).dictionaryLanguage = baseTrack.dictionaryLanguage;
     }
     while (dictionaryTracks.length < NUM_DICTIONARY_TRACKS) {
         const source = fillSource.dictionaryTracks?.[dictionaryTracks.length] ?? defaultTrack;

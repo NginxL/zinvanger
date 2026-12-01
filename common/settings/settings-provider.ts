@@ -285,6 +285,7 @@ export const defaultSettings: AsbplayerSettings = {
     pauseOnHoverMode: 0,
     lastSelectedAnkiExportMode: 'default',
     dictionaryTracks: defaultDictionaryTracks,
+    termDictionaries: [],
 };
 
 export interface AnkiFieldUiModel {

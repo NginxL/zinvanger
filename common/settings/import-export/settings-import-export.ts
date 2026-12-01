@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
     dictionaryAnkiTreatSuspendedNormal,
     dictionaryYomitanParsers,
+    lookupProviders,
     maximumWholeSubtitleMatchThreshold,
     minimumWholeSubtitleMatchThreshold,
     TokenFrequencyAnnotation,
@@ -128,6 +129,8 @@ const dictionaryTrackSchema = z.strictObject({
     dictionaryTokenMatchStrategy: z.enum(TokenMatchStrategy),
     dictionaryMatchAcrossScripts: z.boolean(),
     dictionaryTokenMatchStrategyPriority: z.enum(TokenMatchStrategyPriority),
+    dictionaryProvider: z.enum(lookupProviders),
+    dictionaryLanguage: z.string(),
     dictionaryYomitanUrl: z.string(),
     dictionaryYomitanParser: z.enum(dictionaryYomitanParsers),
     dictionaryYomitanScanLength: z.number(),
@@ -396,6 +399,7 @@ export const settingsSchema = z
         pauseOnHoverMode: z.enum(PauseOnHoverMode),
         lastSelectedAnkiExportMode: z.enum(ankiExportModes),
         dictionaryTracks: z.array(dictionaryTrackSchema),
+        termDictionaries: z.array(z.strictObject({ title: z.string(), enabled: z.boolean() })),
         thumbnailPreview: z.boolean(),
         subtitleAboveThumbnail: z.boolean(),
     })

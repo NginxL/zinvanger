@@ -130,6 +130,8 @@ it('imports a file old enough to exercise the consistency migration paths', () =
 
     // Later per-track settings are filled from defaults.
     expect(track.dictionaryYomitanParser).toBe('scanning-parser');
+    expect(track.dictionaryProvider).toBe('yomitan'); // existing profiles keep external Yomitan
+    expect(track.dictionaryLanguage).toBe('');
     expect(track.dictionaryWaniKaniApiToken).toBe('');
     expect(track.dictionaryMatchAcrossScripts).toBe(true);
     expect(track.dictionaryAutoGenerateStatistics).toBe(false);

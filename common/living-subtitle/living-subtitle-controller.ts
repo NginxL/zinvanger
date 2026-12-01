@@ -3,6 +3,7 @@ import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
 import { HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, Span } from '@project/common/term-dictionary';
+import type { AsbplayerSettings } from '@project/common/settings';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 
 export interface LivingSubtitleTarget {
@@ -54,6 +55,17 @@ export interface WordLookupRequest {
 
 /** A miss is a result; rejects with a `livingSubtitle.error` key. */
 export type WordLookup = (request: WordLookupRequest) => Promise<LookupResult>;
+
+/** What a word-card lookup reads besides the click (track 1's provider and language, the dictionary list). */
+export const wordLookupSourceOf = ({
+    dictionaryTracks,
+    termDictionaries,
+}: Pick<AsbplayerSettings, 'dictionaryTracks' | 'termDictionaries'>) =>
+    JSON.stringify([
+        dictionaryTracks[0]?.dictionaryProvider,
+        dictionaryTracks[0]?.dictionaryLanguage,
+        termDictionaries,
+    ]);
 
 /** The selected meaning and the candidate it belongs to, when the lookup found one. */
 export const selectedSense = (

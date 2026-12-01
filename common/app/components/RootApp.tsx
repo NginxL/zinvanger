@@ -12,12 +12,14 @@ import type { DictionaryStorage } from '@project/common/dictionary-db';
 import { DictionaryProvider } from '@project/common/dictionary-db';
 import type { LogProvider } from '@project/common/util/log';
 import type { AudioTranscodeHost } from '@project/common/audio-transcode';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 interface Props {
     origin: string;
     logoUrl: string;
     fetcher: Fetcher;
     dictionaryStorage: DictionaryStorage;
+    termDictionaries?: TermDictionaryClient;
     settingsStorage: AppSettingsStorage;
     settingsProvider: SettingsProvider;
     globalStateProvider: GlobalStateProvider;
@@ -31,6 +33,7 @@ const RootApp = ({
     origin,
     logoUrl,
     dictionaryStorage,
+    termDictionaries,
     settingsStorage,
     settingsProvider,
     globalStateProvider,
@@ -113,6 +116,7 @@ const RootApp = ({
             origin={origin}
             logoUrl={logoUrl}
             dictionaryProvider={dictionaryProvider}
+            termDictionaries={termDictionaries}
             logProvider={logProvider}
             audioTranscodeHost={audioTranscodeHost}
             settingsProvider={settingsProvider}

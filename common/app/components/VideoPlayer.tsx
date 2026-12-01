@@ -121,6 +121,7 @@ import useLastScrollableControlType from '@project/common/hooks/use-last-scrolla
 import LivingSubtitleController, {
     lookUpWithYomitan,
     minedDefinition,
+    wordLookupSourceOf,
     livingSubtitleActionable,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
@@ -134,6 +135,7 @@ import LivingSubtitleCard from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
 import { Yomitan } from '@project/common/yomitan';
 import type { Theme } from '@mui/material/styles';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 const overlayContainerHeight = 48;
 interface ExperimentalHTMLVideoElement extends HTMLVideoElement {
@@ -355,6 +357,7 @@ interface Props {
     settings: AsbplayerSettings;
     settingsProvider: SettingsProvider;
     dictionaryProvider: DictionaryProvider;
+    termDictionaries?: TermDictionaryClient;
     extension: ChromeExtension;
     supportsDictionaryPlayback: boolean;
     videoFile: string;
@@ -417,6 +420,7 @@ export default function VideoPlayer({
     settings,
     settingsProvider,
     dictionaryProvider,
+    termDictionaries,
     extension,
     supportsDictionaryPlayback,
     videoFile,
@@ -2343,6 +2347,10 @@ export default function VideoPlayer({
     const wordCardActions = {
         lookup: ({ cue, span, retry }: WordLookupRequest) => {
             const dt = playbackSettings.dictionaryTracks[0];
+            if (dt?.dictionaryProvider === 'builtIn') {
+                if (!termDictionaries) return Promise.reject(new Error('builtInUnavailable'));
+                return termDictionaries.lookup({ cue, span, language: dt.dictionaryLanguage });
+            }
             const url = dt?.dictionaryYomitanUrl?.trim();
             if (!dt || !url) return Promise.reject(new Error('noDictionary'));
             if (retry || wordCardYomitanRef.current?.url !== url) {
@@ -2418,6 +2426,15 @@ export default function VideoPlayer({
     useEffect(() => {
         if (wordCardController.hasTarget) wordCardController.clear(); // a pending Known belongs to the previous profile
     }, [profile, wordCardController]);
+
+    // A meaning looked up under the previous provider, language or dictionaries must not stay on screen.
+    const wordLookupSource = wordLookupSourceOf({
+        dictionaryTracks: playbackSettings.dictionaryTracks,
+        termDictionaries: settings.termDictionaries,
+    });
+    useEffect(() => {
+        if (wordCardController.hasTarget) wordCardController.closeWord();
+    }, [wordLookupSource, wordCardController]);
 
     // Resuming playback, or the sentence leaving the screen, dismisses the card.
     useEffect(() => {

@@ -1041,6 +1041,20 @@ export interface CopyHistoryChangedMessage extends Message {
     readonly command: 'copy-history-changed';
 }
 
+export interface TermDictionaryListMessage extends Message {
+    readonly command: 'term-dictionary-list';
+    /** Set by the web app, whose relay answers by id. */
+    readonly messageId?: string;
+}
+
+export interface TermDictionaryLookupMessage extends Message {
+    readonly command: 'term-dictionary-lookup';
+    readonly cue: string;
+    readonly span: { readonly start: number; readonly end: number };
+    readonly language: string;
+    readonly messageId?: string;
+}
+
 export interface DictionaryGetBulkMessage extends MessageWithId {
     readonly command: 'dictionary-get-bulk';
     readonly profile: string | undefined;

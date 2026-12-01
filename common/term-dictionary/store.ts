@@ -81,6 +81,14 @@ export interface ImportOptions {
     readonly onProgress?: (banksDone: number, bankCount: number) => void;
 }
 
+/** The archive names no source language and the import gave none: ask the learner, then import again with it. */
+export class MissingLanguageError extends Error {
+    constructor(readonly title: string) {
+        super(`${title} does not say which language it defines; choose its language to import it`);
+        this.name = 'MissingLanguageError';
+    }
+}
+
 const BATCH_SIZE = 5000;
 
 async function addInBatches<T>(table: Table<T, number>, entries: readonly T[], signal: AbortSignal | undefined) {
@@ -111,9 +119,7 @@ async function importLocked(
 ): Promise<DictionaryRecord> {
     const { index } = archive;
     const sourceLanguage = index.sourceLanguage ?? language;
-    if (!sourceLanguage) {
-        throw new Error(`${index.title} does not say which language it defines; choose its language to import it`);
-    }
+    if (!sourceLanguage) throw new MissingLanguageError(index.title);
     const existing = await dropUnfinished(db, index.title);
     const same = existing.find((d) => d.state === 'ready' && d.revision === index.revision);
     // A record from an older importer lacks maxTermWords, so it is rewritten.
