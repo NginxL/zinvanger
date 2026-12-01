@@ -12,7 +12,7 @@ const invalid = (reason: string): never => {
     throw new Error(`Not a readable ZIP archive (${reason})`);
 };
 
-// ZIP records use little-endian lengths. ZIP64 replaces sentinel values with fields in extra record 0x0001.
+// ZIP64 replaces 0xFFFFFFFF sizes and offsets with fields in extra record 0x0001 (APPNOTE 4.5.3).
 export function readZipDirectory(bytes: Uint8Array, wanted: (name: string) => boolean): Map<string, ZipEntry> {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const u16 = (p: number) => view.getUint16(p, true);

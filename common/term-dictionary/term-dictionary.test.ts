@@ -8,7 +8,10 @@ import type { LookupResult, TermSource } from '@project/common/term-dictionary';
 import { lookup } from '@project/common/term-dictionary/lookup';
 
 let dbCount = 0;
-const newDb = () => new TermDictionaryDatabase(`term-dictionary-test-${dbCount++}`);
+const dbName = () => `term-dictionary-test-${dbCount++}`;
+const newDb = (name = dbName()) => new TermDictionaryDatabase(name);
+const revisionOf = async (dictionary: TermDictionary, title = 'nl-nl') =>
+    (await dictionary.list()).find((d) => d.title === title)!;
 
 const zip = (files: Record<string, unknown>) =>
     zipSync(Object.fromEntries(Object.entries(files).map(([name, json]) => [name, strToU8(JSON.stringify(json))])));
@@ -424,11 +427,11 @@ describe('TermDictionary import', () => {
     });
 
     it('answers lookups during a replacement from one revision, then deletes the old revision database', async () => {
-        const name = `term-dictionary-test-${dbCount++}`;
-        await importBoth(new TermDictionaryDatabase(name));
+        const name = dbName();
+        await importBoth(newDb(name));
         // Reopened, as after a reload: no revision database is open yet when the lookups start.
-        const dictionary = new TermDictionary(new TermDictionaryDatabase(name));
-        const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const dictionary = new TermDictionary(newDb(name));
+        const old = await revisionOf(dictionary);
         const started: Promise<unknown>[] = [];
         // Started on the last bank, just before the publish flips the catalog.
         const onProgress = (done: number, count: number) =>
@@ -440,13 +443,13 @@ describe('TermDictionary import', () => {
         );
         const names = (await indexedDB.databases()).map((d) => d.name);
         expect(names).not.toContain(old.database);
-        expect(names).toContain((await dictionary.list()).find((d) => d.title === 'nl-nl')!.database);
+        expect(names).toContain((await revisionOf(dictionary)).database);
     });
 
     it('follows a redirect within the revision the lookup started on', async () => {
         const db = newDb();
         const dictionary = await importBoth(db);
-        const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const old = await revisionOf(dictionary);
         const v3 = zip({
             'index.json': index({ revision: '3' }),
             'term_bank_1.json': [row('gaan', ['nieuwe betekenis']), row('lopen', ['te voet gaan'])],
@@ -490,11 +493,11 @@ describe('TermDictionary import', () => {
     });
 
     it('runs one import or remove of a title at a time, across database instances', async () => {
-        const name = `term-dictionary-test-${dbCount++}`;
-        await importBoth(new TermDictionaryDatabase(name));
-        const dbA = new TermDictionaryDatabase(name);
+        const name = dbName();
+        await importBoth(newDb(name));
+        const dbA = newDb(name);
         const tabA = new TermDictionary(dbA);
-        const tabB = new TermDictionary(new TermDictionaryDatabase(name));
+        const tabB = new TermDictionary(newDb(name));
         const v3 = zip({ 'index.json': index({ revision: '3' }), 'term_bank_1.json': [row('gaan', ['derde'])] });
 
         // Hold publication, so tab A keeps its title lock after writing its staging revision.
@@ -529,7 +532,7 @@ describe('TermDictionary import', () => {
 
     it('deletes a replaced revision outside the catalog lock, so a held connection stalls only its own title', async () => {
         const dictionary = await importBoth();
-        const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const old = await revisionOf(dictionary);
         const { held, deleteRequested } = await holdOpen(old.database);
         const removal = dictionary.remove('nl-nl');
         try {
@@ -550,9 +553,8 @@ describe('TermDictionary import', () => {
 
     it('waits for every revision read before releasing the snapshot when one read fails', async () => {
         const dictionary = await importBoth();
-        const records = await dictionary.list();
-        const failing = records.find((d) => d.title === 'nl-nl')!.database;
-        const slow = records.find((d) => d.title === 'nl-en')!.database;
+        const failing = (await revisionOf(dictionary)).database;
+        const slow = (await revisionOf(dictionary, 'nl-en')).database;
         let failed!: () => void;
         const failure = new Promise<void>((resolve) => (failed = resolve));
         const gate = gateOpens(async (name) => {
@@ -584,7 +586,7 @@ describe('TermDictionary import', () => {
 
     it('reports a missing revision database as an error and repairs it on reimport', async () => {
         const dictionary = await importBoth();
-        const lost = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const lost = await revisionOf(dictionary);
         await Dexie.delete(lost.database);
         await expect(glossOf(dictionary)).rejects.toThrow('The stored rows of nl-nl are missing; import it again');
         expect(await databases()).not.toContain(lost.database);
@@ -596,7 +598,7 @@ describe('TermDictionary import', () => {
     it('recovers revisions left mid-import, skipping a title that is busy', async () => {
         const db = newDb();
         const dictionary = await importBoth(db);
-        const ready = (await dictionary.list()).find((d) => d.title === 'nl-en')!;
+        const ready = await revisionOf(dictionary, 'nl-en');
         const left = { ...ready, state: 'staging' as const, revision: '2', database: `${db.name}-left` };
         const busy = { ...left, title: 'busy', database: `${db.name}-busy` };
         await db.dictionaries.bulkPut([
@@ -661,12 +663,12 @@ describe('TermDictionary import', () => {
         const dictionary = await importBoth(db);
         // As written by an importer that predates the count.
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { maxTermWords, ...legacy } = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const { maxTermWords, ...legacy } = await revisionOf(dictionary);
         await db.dictionaries.put(legacy);
         expect(forms(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual(['op zoek', 'zoek']);
         const rewritten = await dictionary.import(nlNl);
         expect(rewritten).toMatchObject({ revision: '1', state: 'ready', maxTermWords: 3 });
-        expect((await dictionary.list()).find((d) => d.title === 'nl-nl')).toEqual(rewritten);
+        expect(await revisionOf(dictionary)).toEqual(rewritten);
         expect(await databases()).not.toContain(legacy.database);
     });
 
@@ -735,10 +737,10 @@ describe('TermDictionary import', () => {
     });
 
     it('yields the same entries after reopening the database', async () => {
-        const name = `term-dictionary-test-${dbCount++}`;
-        const first = await importBoth(new TermDictionaryDatabase(name));
+        const name = dbName();
+        const first = await importBoth(newDb(name));
         const before = await click(first, 'Ik ging naar huis.', 'ging');
-        const reopened = new TermDictionary(new TermDictionaryDatabase(name));
+        const reopened = new TermDictionary(newDb(name));
         expect(await click(reopened, 'Ik ging naar huis.', 'ging')).toEqual(before);
         expect(await reopened.list()).toEqual(await first.list());
     });

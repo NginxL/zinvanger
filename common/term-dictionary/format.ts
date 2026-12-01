@@ -73,7 +73,6 @@ export function parseIndex(json: unknown): DictionaryIndex {
     };
 }
 
-/** Returns the gloss, `undefined` for an unknown gloss type to ignore, or throws on a malformed one. */
 function parseGloss(gloss: unknown): TermGloss | undefined {
     if (typeof gloss === 'string') return gloss;
     if (Array.isArray(gloss)) {
@@ -167,7 +166,6 @@ function parseFrequency(data: unknown): Omit<FrequencyEntry, 'term'> | undefined
     return undefined;
 }
 
-/** Reads `freq` rows; other meta modes (`pitch`, `ipa`) are ignored. */
 export function parseTermMetaBank(json: unknown, bank: string): FrequencyEntry[] {
     if (!Array.isArray(json)) throw new Error(`${bank} must be a JSON array`);
     const entries: FrequencyEntry[] = [];

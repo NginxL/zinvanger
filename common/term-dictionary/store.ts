@@ -97,10 +97,10 @@ async function addInBatches<T>(table: Table<T, number>, entries: readonly T[], s
 export async function importDictionary(
     db: TermDictionaryDatabase,
     archive: DictionaryArchive,
-    { language, signal, onProgress }: ImportOptions = {}
+    options: ImportOptions = {}
 ): Promise<DictionaryRecord> {
-    return navigator.locks.request(db.titleLock(archive.index.title), { signal }, () =>
-        importLocked(db, archive, { language, signal, onProgress })
+    return navigator.locks.request(db.titleLock(archive.index.title), { signal: options.signal }, () =>
+        importLocked(db, archive, options)
     );
 }
 
@@ -191,8 +191,7 @@ async function dropUnfinished(db: TermDictionaryDatabase, title: string) {
 
 /**
  * Drops revisions left by stopped imports or unfinished deletes, skipping titles an import or removal holds. Each
- * title is cleaned on its own, so a delete blocked by an open connection stalls only that title. It resolves only
- * once every delete finishes, so callers start it without awaiting it.
+ * title is cleaned on its own, so a delete blocked by an open connection stalls only that title.
  */
 export async function recoverDictionaries(db: TermDictionaryDatabase) {
     const unfinished = (await db.dictionaries.toArray()).filter((d) => d.state !== 'ready');
