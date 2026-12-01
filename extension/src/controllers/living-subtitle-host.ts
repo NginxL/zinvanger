@@ -5,10 +5,10 @@ import LivingSubtitleController, {
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { subtitleWordAt, subtitleWordRanges } from '@project/common/living-subtitle/dom-words';
 import type {
-    LivingSubtitleDefinition,
     LivingSubtitleMineOutcome,
     LivingSubtitleState,
     LivingSubtitleTarget,
+    WordLookup,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import { frameColorScheme, frameColorSchemeClass } from '@/services/frame-color-scheme';
 import UiFrame from '@/services/ui-frame';
@@ -28,8 +28,7 @@ export interface LivingSubtitleHostContext {
     resolve(target: LivingSubtitleTarget): LivingSubtitleTarget | undefined;
     pause(): void;
     mine(state: Readonly<LivingSubtitleState>): Promise<LivingSubtitleMineOutcome>;
-    /** The word's dictionary meaning ('' when the dictionary has none); rejects with a `livingSubtitle.error` key. */
-    define(word: string, retry: boolean): Promise<LivingSubtitleDefinition>;
+    lookup: WordLookup;
     markKnown(word: string, lemmas: readonly string[]): Promise<void | 'stale'>;
 }
 
@@ -63,7 +62,7 @@ export default class LivingSubtitleHost {
         this.context = context;
         this.controller = new LivingSubtitleController({
             pause: () => context.pause(),
-            define: (word, retry) => context.define(word, retry),
+            lookup: (request) => context.lookup(request),
             mine: (state) => context.mine(state),
             markKnown: (word, lemmas) => context.markKnown(word, lemmas),
             render: (state) => {
@@ -164,6 +163,10 @@ export default class LivingSubtitleHost {
     }
 
     private action(action: LivingSubtitleAction) {
+        if (typeof action === 'object') {
+            this.controller.selectSense(action.candidate, action.sense);
+            return;
+        }
         switch (action) {
             case 'mine':
                 void this.mine();

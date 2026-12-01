@@ -125,10 +125,10 @@ import { SubtitleReader } from '@project/common/subtitle-reader';
 import AnkiUiController from '@project/extension/src/controllers/anki-ui-controller';
 import LivingSubtitleHost from '@/controllers/living-subtitle-host';
 import { Yomitan } from '@project/common/yomitan';
-import { defineWithYomitan } from '@project/common/living-subtitle/living-subtitle-controller';
+import { lookUpWithYomitan, minedDefinition } from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
 import type {
-    LivingSubtitleDefinition,
+    WordLookupRequest,
     LivingSubtitleMineOutcome,
     LivingSubtitleState,
 } from '@project/common/living-subtitle/living-subtitle-controller';
@@ -1869,7 +1869,7 @@ export default class Binding {
                 this.pause();
             },
             mine: (state) => this.mineLivingSubtitle(state),
-            define: (word, retry) => this._defineWithYomitan(word, retry),
+            lookup: (request) => this._lookUpWord(request),
             // Read the profile at the click: _lastProfile lags a switch until _refreshSettings catches up.
             markKnown: (word, lemmas) =>
                 saveKnownWord(
@@ -1895,8 +1895,8 @@ export default class Binding {
         }
     }
 
-    /** The meaning of a main-track word from the Yomitan dictionaries set for subtitle track 1; no model tokens. */
-    private async _defineWithYomitan(word: string, retry: boolean): Promise<LivingSubtitleDefinition> {
+    /** The meanings of a main-track word from the dictionaries set for subtitle track 1; no model tokens. */
+    private async _lookUpWord({ cue, span, retry }: WordLookupRequest) {
         const dt = (await this.settings.getSingle('dictionaryTracks'))[0];
         const url = dt?.dictionaryYomitanUrl?.trim();
         if (!dt || !url) throw new Error('noDictionary');
@@ -1904,7 +1904,7 @@ export default class Binding {
             const fetcher = new VideoFetcher(() => this._registeredVideoSrc);
             this._livingSubtitleYomitan = { url, yomitan: new Yomitan(dt, fetcher) }; // keeps its gloss cache
         }
-        return defineWithYomitan(this._livingSubtitleYomitan.yomitan, word);
+        return lookUpWithYomitan(this._livingSubtitleYomitan.yomitan, { cue, span });
     }
 
     /**
@@ -1944,7 +1944,7 @@ export default class Binding {
                 subtitle: target.cue,
                 surroundingSubtitles: [...target.surrounding],
                 word: word?.text,
-                definition: definition.status === 'success' && definition.text ? definition.text : undefined,
+                definition: minedDefinition(definition),
             },
             { exactText: true, onSent: (promise) => void (sent = promise) }
         )

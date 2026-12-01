@@ -119,10 +119,14 @@ import BlurOverlay from '@project/common/app/components/BlurOverlay';
 import { CachedLocalStorage } from '@project/common/app/services/cached-local-storage';
 import useLastScrollableControlType from '@project/common/hooks/use-last-scrollable-control-type';
 import LivingSubtitleController, {
-    defineWithYomitan,
+    lookUpWithYomitan,
+    minedDefinition,
     livingSubtitleActionable,
 } from '@project/common/living-subtitle/living-subtitle-controller';
-import type { LivingSubtitleState } from '@project/common/living-subtitle/living-subtitle-controller';
+import type {
+    LivingSubtitleState,
+    WordLookupRequest,
+} from '@project/common/living-subtitle/living-subtitle-controller';
 import { saveKnownWord } from '@project/common/living-subtitle/known-word';
 import type { DictionaryProvider } from '@project/common/dictionary-db/dictionary-provider';
 import { subtitleWordAt, subtitleWordRanges } from '@project/common/living-subtitle/dom-words';
@@ -2337,20 +2341,20 @@ export default function VideoPlayer({
     const [wordCard, setWordCard] = useState<LivingSubtitleState>();
     const wordCardYomitanRef = useRef<{ url: string; yomitan: Yomitan }>(undefined);
     const wordCardActions = {
-        define: (word: string, retry: boolean) => {
+        lookup: ({ cue, span, retry }: WordLookupRequest) => {
             const dt = playbackSettings.dictionaryTracks[0];
             const url = dt?.dictionaryYomitanUrl?.trim();
             if (!dt || !url) return Promise.reject(new Error('noDictionary'));
             if (retry || wordCardYomitanRef.current?.url !== url) {
                 wordCardYomitanRef.current = { url, yomitan: new Yomitan(dt) }; // keeps its gloss cache
             }
-            return defineWithYomitan(wordCardYomitanRef.current.yomitan, word);
+            return lookUpWithYomitan(wordCardYomitanRef.current.yomitan, { cue, span });
         },
         mine: async ({ target, word, definition }: Readonly<LivingSubtitleState>) => {
             const postMineAction = settings.clickToMineDefaultAction;
             const notMined = await mineCurrentSubtitle(postMineAction, target!.cue, [...target!.surrounding], {
                 word: word?.text,
-                definition: definition.status === 'success' && definition.text ? definition.text : undefined,
+                definition: minedDefinition(definition),
             });
             if (notMined) throw new Error(notMined);
             return 'submitted' as const;
@@ -2374,7 +2378,7 @@ export default function VideoPlayer({
                     isPausedDueToHoverRef.current = false; // leaving the subtitle must not resume a captured sentence
                     playerChannel.pause();
                 },
-                define: (word, retry) => wordCardActionsRef.current.define(word, retry),
+                lookup: (request) => wordCardActionsRef.current.lookup(request),
                 mine: (state) => wordCardActionsRef.current.mine(state),
                 markKnown: (word, lemmas) => wordCardActionsRef.current.markKnown(word, lemmas),
                 render: setWordCard,
@@ -2402,7 +2406,8 @@ export default function VideoPlayer({
 
     const handleWordCardAction = useCallback(
         (action: LivingSubtitleAction) => {
-            if (action === 'mine') void wordCardController.mine();
+            if (typeof action === 'object') wordCardController.selectSense(action.candidate, action.sense);
+            else if (action === 'mine') void wordCardController.mine();
             else if (action === 'known') void wordCardController.markKnown();
             else if (action === 'retry-definition') wordCardController.retryDefinition();
             else wordCardController.closeWord();

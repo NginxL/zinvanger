@@ -5,12 +5,24 @@ import IconButton from '@mui/material/IconButton';
 import { alpha, useTheme } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
+import {
+    distinctLemma,
+    minedDefinition,
+    selectedSense,
+} from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
     LivingSubtitleDefinitionResult,
     LivingSubtitleResult,
+    SenseSelection,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 
-export type LivingSubtitleAction = 'mine' | 'known' | 'close-word' | 'escape' | 'retry-definition';
+export type LivingSubtitleAction =
+    | 'mine'
+    | 'known'
+    | 'close-word'
+    | 'escape'
+    | 'retry-definition'
+    | ({ readonly type: 'select-sense' } & SenseSelection);
 
 interface Props {
     readonly word: string;
@@ -27,6 +39,7 @@ const glass = (mode: 'light' | 'dark') => (mode === 'dark' ? 'rgba(28, 24, 38, 0
 export default function LivingSubtitleCard({ word, definition, mining, known, onAction }: Props) {
     const { t } = useTranslation();
     const theme = useTheme();
+    const lemma = distinctLemma(word, selectedSense(definition)?.sense.headword);
     return (
         <Box
             role="dialog"
@@ -55,10 +68,10 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                         sx={{ display: 'block', fontSize: '1.3rem', fontWeight: 700, lineHeight: 1.2 }}
                     >
                         {word}
-                        {definition.status === 'success' && definition.lemma && (
+                        {lemma && (
                             <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>
                                 {' → '}
-                                {definition.lemma}
+                                {lemma}
                             </Box>
                         )}
                     </Typography>
@@ -84,7 +97,7 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                 )}
                 {definition.status === 'success' && (
                     <Typography sx={{ fontSize: '0.95rem', lineHeight: 1.45 }}>
-                        {definition.text || t('livingSubtitle.noResult')}
+                        {minedDefinition(definition) || t('livingSubtitle.noResult')}
                     </Typography>
                 )}
                 {definition.status === 'error' && (

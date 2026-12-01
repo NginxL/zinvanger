@@ -7,13 +7,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type Bridge from '@/ui/bridge';
 import LivingSubtitleCard from '@project/common/components/LivingSubtitleCard';
 import type { LivingSubtitleAction } from '@project/common/components/LivingSubtitleCard';
-import type { LivingSubtitleResult } from '@project/common/living-subtitle/living-subtitle-controller';
+import type {
+    LivingSubtitleDefinitionResult,
+    LivingSubtitleResult,
+} from '@project/common/living-subtitle/living-subtitle-controller';
 
-/** What the host sends to the word card. Text only: the frame never receives HTML. */
+/** What the host sends to the word card. Data only: the frame never receives HTML. */
 export interface LivingSubtitleViewModel {
     readonly themeType: 'light' | 'dark';
     readonly word: string;
-    readonly definition: LivingSubtitleResult;
+    readonly definition: LivingSubtitleDefinitionResult;
     readonly mining: LivingSubtitleResult;
     readonly known?: LivingSubtitleResult;
     /** Widest the card may be (visible video width). */

@@ -1,5 +1,8 @@
 import type { IndexedSubtitleModel } from '@project/common';
 import LivingSubtitleHost from '@/controllers/living-subtitle-host';
+import { minedDefinition } from '@project/common/living-subtitle/living-subtitle-controller';
+import type { WordLookupRequest } from '@project/common/living-subtitle/living-subtitle-controller';
+import type { LookupResult } from '@project/common/term-dictionary';
 
 // jsdom has no layout: word ranges measure as empty, so the card anchors to the line.
 (Range.prototype as any).getBoundingClientRect ??= () => ({
@@ -92,7 +95,16 @@ const setup = (mainCue = cue) => {
         resolve: (target: any) => target,
         pause: jest.fn(),
         mine: jest.fn(async (): Promise<'saved' | 'dialog'> => 'saved'),
-        define: jest.fn(async (word: string) => ({ text: `meaning of ${word}`, lemma: 'zetten', lemmas: ['zetten'] })),
+        lookup: jest.fn(async ({ cue, span }: WordLookupRequest): Promise<LookupResult> => {
+            const word = cue.slice(span.start, span.end);
+            const sense = { headword: 'zetten', dictionary: 'Yomitan', definitionTags: '', termTags: '' };
+            return {
+                kind: 'found',
+                candidates: [
+                    { form: word, span, lemmas: ['zetten'], senses: [{ ...sense, glosses: [`meaning of ${word}`] }] },
+                ],
+            };
+        }),
         markKnown: jest.fn(async () => {}),
     };
     const host = new LivingSubtitleHost(context);
@@ -116,7 +128,10 @@ const setup = (mainCue = cue) => {
     };
     const card = () => clients[0];
     const lastModel = () => card()?.sent.at(-1)?.state;
-    return { host, context, container, span, englishSpan, click, hide, card, lastModel };
+    /** The clicked word and retry flag of each lookup. */
+    const looked = () =>
+        context.lookup.mock.calls.map(([{ cue, span, retry }]) => [cue.slice(span.start, span.end), retry]);
+    return { host, context, container, span, englishSpan, click, hide, card, lastModel, looked };
 };
 
 afterEach(() => {
@@ -127,16 +142,17 @@ afterEach(() => {
 
 describe('LivingSubtitleHost', () => {
     it('clicking a word pauses and opens the card with its dictionary meaning', async () => {
-        const { host, context, span, click, lastModel } = setup();
+        const { host, context, span, click, lastModel, looked } = setup();
         click(span, span.firstChild!, 5); // inside "zet"
         await flush();
         expect(context.pause).toHaveBeenCalled();
-        expect(context.define).toHaveBeenCalledWith('zet', false);
+        expect(looked()).toEqual([['zet', false]]);
         expect(lastModel()).toMatchObject({
             word: 'zet',
-            definition: { status: 'success', text: 'meaning of zet', lemma: 'zetten' },
+            definition: { status: 'success' },
             mining: { status: 'idle' },
         });
+        expect(minedDefinition(lastModel().definition)).toBe('meaning of zet');
         host.unbind();
     });
 
@@ -144,13 +160,13 @@ describe('LivingSubtitleHost', () => {
         const { host, context, englishSpan, click, card } = setup();
         click(englishSpan, englishSpan.firstChild!, 4);
         await flush();
-        expect(context.define).not.toHaveBeenCalled();
+        expect(context.lookup).not.toHaveBeenCalled();
         expect(card()).toBeUndefined();
         host.unbind();
     });
 
     it('opens the whole i+1 phrase from either word and retries the same lookup', async () => {
-        const { host, context, span, click, lastModel } = setup({ ...cue, text: 'En ik ga voor een...' });
+        const { host, context, span, click, lastModel, looked } = setup({ ...cue, text: 'En ik ga voor een...' });
         span.innerHTML = 'En ik <span data-asb-i-plus-one data-asb-token-start="6"><b>ga</b> voor</span> een...';
         const phrase = span.querySelector('span')!;
         const first = phrase.querySelector('b')!;
@@ -158,13 +174,13 @@ describe('LivingSubtitleHost', () => {
         await flush();
         expect(lastModel()).toMatchObject({ word: 'ga voor' });
 
-        context.define.mockRejectedValueOnce(new Error('dictionaryUnavailable'));
+        context.lookup.mockRejectedValueOnce(new Error('dictionaryUnavailable'));
         click(phrase, phrase.lastChild!, 3);
         await flush();
         expect(lastModel()).toMatchObject({ word: 'ga voor', definition: { status: 'error' } });
         (host as any).action('retry-definition');
         await flush();
-        expect(context.define.mock.calls).toEqual([
+        expect(looked()).toEqual([
             ['ga voor', false],
             ['ga voor', false],
             ['ga voor', true],
@@ -174,21 +190,21 @@ describe('LivingSubtitleHost', () => {
     });
 
     it('maps a click to the right word when a ruby gloss precedes it', () => {
-        const { host, context, span, click } = setup();
+        const { host, span, click, looked } = setup();
         span.innerHTML = '<ruby>Hij<rt>he</rt></ruby> zet koffie.';
         click(span, span.childNodes[1], 4); // just after "zet" in " zet koffie."
-        expect(context.define).toHaveBeenCalledWith('zet', false);
+        expect(looked()).toEqual([['zet', false]]);
         host.unbind();
     });
 
     it('maps a click in the hover-annotated copy of the sentence', () => {
-        const { host, context, span, click } = setup();
+        const { host, span, click, looked } = setup();
         span.innerHTML =
             '<span class="asbplayer-subtitle-text">Hij zet koffie.</span>' +
             '<span class="asbplayer-subtitle-rich">Hij zet<rt>puts</rt> koffie.</span>';
         const rich = span.children[1];
         click(rich, rich.childNodes[2], 3); // inside "koffie"
-        expect(context.define).toHaveBeenCalledWith('koffie', false);
+        expect(looked()).toEqual([['koffie', false]]);
         host.unbind();
     });
 

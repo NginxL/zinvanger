@@ -2,11 +2,16 @@ import type { IndexedSubtitleModel } from '@project/common';
 import LivingSubtitleController, {
     distinctLemma,
     livingSubtitleWords,
+    lookUpWithYomitan,
+    minedDefinition,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 import type {
     LivingSubtitleState,
     LivingSubtitleTarget,
+    WordLookupRequest,
 } from '@project/common/living-subtitle/living-subtitle-controller';
+import type { LookupResult, SenseGroup } from '@project/common/term-dictionary';
+import type { Yomitan } from '@project/common/yomitan';
 
 const cue = (text: string, overrides: Partial<IndexedSubtitleModel> = {}): IndexedSubtitleModel => ({
     text,
@@ -35,16 +40,37 @@ const deferred = () => {
     return { promise, resolve, reject };
 };
 
-const setup = () => {
+const sense = (headword: string, gloss: string, via?: string): SenseGroup => ({
+    headword,
+    via,
+    dictionary: 'nl-nl',
+    definitionTags: '',
+    termTags: '',
+    glosses: [gloss],
+});
+
+const setup = (found?: (word: string, text: string) => LookupResult) => {
     const lookups: { word: string; result: ReturnType<typeof deferred> }[] = [];
     const mines: { state: LivingSubtitleState; result: ReturnType<typeof deferred> }[] = [];
     const knowns: { word: string; lemmas: readonly string[]; result: ReturnType<typeof deferred> }[] = [];
     const actions = {
         pause: jest.fn(),
-        define: jest.fn((word: string) => {
+        lookup: jest.fn(({ cue, span }: WordLookupRequest) => {
+            const word = cue.slice(span.start, span.end);
             const result = deferred();
             lookups.push({ word, result });
-            return result.promise.then((text) => ({ text, lemmas: text ? [`${word}-lemma`] : [] }));
+            return result.promise.then(
+                (text): LookupResult =>
+                    found?.(word, text) ??
+                    (text
+                        ? {
+                              kind: 'found',
+                              candidates: [
+                                  { form: word, span, lemmas: [`${word}-lemma`], senses: [sense(word, text)] },
+                              ],
+                          }
+                        : { kind: 'miss', word })
+            );
         }),
         mine: jest.fn((state: LivingSubtitleState) => {
             const result = deferred();
@@ -75,6 +101,59 @@ describe('livingSubtitleWords', () => {
             'ze',
         ]);
         expect(livingSubtitleWords('—').length).toBe(0);
+    });
+
+    it("keeps a leading apostrophe, so 's and 'n reach their own entries", () => {
+        expect(livingSubtitleWords("'s Avonds is 't 'n z’n feest.").map((word) => word.text)).toEqual([
+            "'s",
+            'Avonds',
+            'is',
+            "'t",
+            "'n",
+            'z’n',
+            'feest',
+        ]);
+    });
+});
+
+describe('lookUpWithYomitan', () => {
+    const yomitan = (gloss: string | null, lemmas: string[]) =>
+        ({ gloss: jest.fn(async () => gloss), lemmatize: jest.fn(async () => lemmas) }) as unknown as Yomitan;
+
+    it("returns Yomitan's gloss as one candidate for the clicked word", async () => {
+        const result = await lookUpWithYomitan(yomitan('to go', ['gaan']), {
+            cue: 'Hij ging weg.',
+            span: { start: 4, end: 8 },
+        });
+        expect(result).toEqual({
+            kind: 'found',
+            candidates: [
+                {
+                    form: 'ging',
+                    span: { start: 4, end: 8 },
+                    lemmas: ['gaan'],
+                    senses: [
+                        {
+                            headword: 'gaan',
+                            dictionary: 'Yomitan',
+                            definitionTags: '',
+                            termTags: '',
+                            glosses: ['to go'],
+                        },
+                    ],
+                },
+            ],
+        });
+    });
+
+    it('reports an empty gloss as a miss and a failed request as unavailable', async () => {
+        const span = { start: 0, end: 3 };
+        await expect(lookUpWithYomitan(yomitan(null, []), { cue: 'Xyz', span })).resolves.toEqual({
+            kind: 'miss',
+            word: 'Xyz',
+        });
+        const broken = { gloss: async () => Promise.reject(new Error('down')) } as unknown as Yomitan;
+        await expect(lookUpWithYomitan(broken, { cue: 'Xyz', span })).rejects.toThrow('dictionaryUnavailable');
     });
 });
 
@@ -143,7 +222,8 @@ describe('LivingSubtitleController', () => {
         lookups[0].result.resolve('puts');
         await flush();
         expect(state().word?.text).toBe('koffie');
-        expect(state().definition).toEqual({ status: 'success', text: 'coffee', lemmas: ['koffie-lemma'] });
+        expect(state().definition).toMatchObject({ status: 'success', selected: { candidate: 0, sense: 0 } });
+        expect(minedDefinition(state().definition)).toBe('coffee');
     });
 
     it('drops answers for a previous sentence', async () => {
@@ -196,7 +276,8 @@ describe('LivingSubtitleController', () => {
         void controller.mine();
         void controller.mine();
         expect(mines).toHaveLength(1);
-        expect(mines[0].state).toMatchObject({ word: { text: 'zet' }, definition: { text: 'puts' } });
+        expect(mines[0].state.word?.text).toBe('zet');
+        expect(minedDefinition(mines[0].state.definition)).toBe('puts');
         expect(state().mining.status).toBe('pending');
         expect(state().captured).toBe(true); // the next cue cannot replace a sentence being mined
 
@@ -231,6 +312,56 @@ describe('LivingSubtitleController', () => {
         await flush();
         controller.hover(target('Hij zet.'));
         expect(actions.render.mock.calls.length).toBe(renders);
+    });
+
+    describe('meanings', () => {
+        // `beter` has its own meaning and redirects to `goed`.
+        const beter = (word: string, text: string): LookupResult => ({
+            kind: 'found',
+            candidates: [
+                {
+                    form: word,
+                    span: { start: 4, end: 9 },
+                    lemmas: [word],
+                    senses: [sense(word, text), sense('goed', 'good', word)],
+                },
+            ],
+        });
+
+        const opened = async () => {
+            const setup_ = setup(beter);
+            setup_.controller.hover(target('Het beter.'));
+            void setup_.controller.selectWord(1);
+            setup_.lookups[0].result.resolve('better');
+            await flush();
+            return setup_;
+        };
+
+        it('selects the first meaning, and Known and Mine follow a selected one', async () => {
+            const { controller, knowns, mines, state } = await opened();
+            expect(minedDefinition(state().definition)).toBe('better');
+
+            controller.selectSense(0, 1);
+            expect(state().definition).toMatchObject({ selected: { candidate: 0, sense: 1 } });
+            void controller.markKnown();
+            expect(knowns[0]).toMatchObject({ word: 'beter', lemmas: ['goed'] });
+            void controller.mine();
+            expect(minedDefinition(mines[0].state.definition)).toBe('good');
+            expect(mines[0].state.word?.text).toBe('beter'); // the surface word, whatever meaning wins
+        });
+
+        it("marks the candidate's own form Known for its own meaning", async () => {
+            const { controller, knowns } = await opened();
+            void controller.markKnown();
+            expect(knowns[0]).toMatchObject({ word: 'beter', lemmas: ['beter'] });
+        });
+
+        it('ignores a selection outside the result', async () => {
+            const { controller, state } = await opened();
+            controller.selectSense(1, 0);
+            controller.selectSense(0, 2);
+            expect(state().definition).toMatchObject({ selected: { candidate: 0, sense: 0 } });
+        });
     });
 
     describe('Known', () => {
@@ -292,12 +423,16 @@ describe('LivingSubtitleController', () => {
                 expect(knowns[0]).toMatchObject({ word: 'liep', lemmas: [] });
 
                 controller.retryDefinition();
-                expect(actions.define).toHaveBeenLastCalledWith('liep', true);
+                expect(actions.lookup).toHaveBeenLastCalledWith({
+                    cue: 'Hij liep.',
+                    span: { start: 4, end: 8 },
+                    retry: true,
+                });
                 lookups[1].result.resolve('walked');
                 await jest.advanceTimersByTimeAsync(0);
                 lookups[0].result.resolve('stale');
                 await jest.advanceTimersByTimeAsync(0);
-                expect(state().definition).toMatchObject({ status: 'success', text: 'walked' });
+                expect(minedDefinition(state().definition)).toBe('walked');
             } finally {
                 jest.useRealTimers();
             }
