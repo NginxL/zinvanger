@@ -72,6 +72,11 @@ Import into a staging revision. Publish it only after all supported banks valida
 
 Bound decompression by each entry's declared size, plus a total cap. Decoding streams in 64 KiB pushes and stops as soon as the output passes the declared size. Reject an entry whose CRC-32 differs from the central directory, a central directory whose size disagrees with its entry count, and a local header that names another file. The caps must admit the real archive: 27.6 MB zipped, about 332 MB unpacked, a 40 MB largest bank, and a ratio up to 14.0×. `wty-de-de` reaches 18.6× and 640 MB, so the caps are 128 MiB per entry, 2 GiB in total, and 100× for entries over 1 MiB.
 
+Known limits, both reachable only through a crafted archive the learner chose:
+
+- The streaming decoder checks the size cap at 64 KiB chunk boundaries, and it may copy trailing compressed input that follows the final DEFLATE block.
+- ZIP64 validation checks the locator's disk count, but not every ZIP64 disk field.
+
 Invalidate lookup and annotation caches when the active dictionary revision, ordering, language, or provider changes. Ignore responses started under the previous selection.
 
 ## Plan
@@ -93,7 +98,7 @@ Land S15.1, then S15.2, then S15.3. S15.3 uses the status and cue contracts in [
 
 ### S15.2. Use built-in lookup in the word card
 
-- [ ] Wire the browser storage owners in `client/` and the extension background. Add dictionary management and per-track provider and language settings through the existing local and extension-backed settings paths, with the extension version gate. Gate the built-in provider on Web Locks being available: desktop Firefox before 96 lacks them, and AMO still lists 58+. Route `VideoPlayer.tsx` and extension `Binding` through the shared provider contract, passing the cue and clicked span. Adapt the existing Yomitan client to that contract. Reuse the living-subtitle controller for retry, stale-result handling, and mining, and extend its result to a sense list.
+- [ ] Wire the browser storage owners in `client/` and the extension background. Add dictionary management and per-track provider and language settings through the existing local and extension-backed settings paths, with the extension version gate. Gate the built-in provider on Web Locks being available: desktop Firefox before 96 lacks them, and AMO still lists 58+. Give lookup and frequencies one `{ language, dictionaries }` selection. Keep Dexie and archive internals out of the public barrel. Have `list()` return one entry per title with a status. Call `recover()` at startup without awaiting it. Route `VideoPlayer.tsx` and extension `Binding` through the shared provider contract, passing the cue and clicked span. Adapt the existing Yomitan client to that contract. Reuse the living-subtitle controller for retry, stale-result handling, and mining, and extend its result to a sense list.
 - [ ] Until S15.3 lands, render built-in tracks without annotations. Make `BuildAnnotations`, `TrackState`, and the Anki cache build skip built-in tracks, so no Yomitan request is made. Test that a built-in track with colorization enabled makes no request.
 - [ ] Import Dutch-to-Dutch and Dutch-to-English in the app. With the Yomitan extension disabled and the Python bridge stopped, click a Dutch subtitle word, switch meaning, and mine it. Verify both the local-file player and the Brave streaming overlay. Test external Yomitan separately with a pre-existing profile.
 - [ ] Measure click-to-definition latency on the same machine and subtitle sample with both providers. Proposed release targets are warm local lookup p95 under 100 ms and no playback stalls on the real imports. Record device, archive revision, cold and warm timings, and misses.
