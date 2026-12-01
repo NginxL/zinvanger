@@ -25,6 +25,7 @@ import TutorialIcon from '@project/common/components/TutorialIcon';
 import BarChartIcon from '@mui/icons-material/BarChart';
 import Paper from '@mui/material/Paper';
 import type { DictionaryProvider } from '@project/common/dictionary-db';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { LogProvider } from '@project/common/util/log';
 import { useAnnotationTutorial } from '@project/common/hooks/use-annotation-tutorial';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
@@ -51,6 +52,7 @@ type SubView = 'settings' | 'statistics' | 'external-extensions';
 
 interface Props {
     dictionaryProvider: DictionaryProvider;
+    termDictionaries?: TermDictionaryClient;
     logProvider: LogProvider;
     settings: AsbplayerSettings;
     commands: any;
@@ -140,6 +142,7 @@ const NavButton: React.FC<ButtonProps & { label: string }> = ({ label, ...button
 
 const Popup = ({
     dictionaryProvider,
+    termDictionaries,
     logProvider,
     settings,
     commands,
@@ -333,6 +336,7 @@ const Popup = ({
                             anki={anki}
                             chromeKeyBinds={chromeCommandBindsToKeyBinds(commands)}
                             dictionaryProvider={dictionaryProvider}
+                            termDictionaries={termDictionaries}
                             logProvider={logProvider}
                             settings={settings}
                             profiles={profilesContext.profiles}

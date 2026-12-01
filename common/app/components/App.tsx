@@ -2233,6 +2233,7 @@ function App({
                         onSettingsChanged={onSettingsChanged}
                         onClose={handleCloseSettings}
                         dictionaryProvider={dictionaryProvider}
+                        termDictionaries={termDictionaries}
                         logProvider={logProvider}
                         settings={settings}
                         activeProfile={profilesContext.activeProfile}

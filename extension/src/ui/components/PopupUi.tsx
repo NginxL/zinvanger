@@ -12,6 +12,7 @@ import { createTheme } from '@project/common/theme';
 import { asbError } from '@project/common/util/log';
 import type { AsbplayerSettings } from '@project/common/settings';
 import { SettingsProvider } from '@project/common/settings';
+import { extensionTermDictionaries } from '@/services/term-dictionaries';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import { ExtensionSettingsStorage } from '@project/extension/src/services/extension-settings-storage';
@@ -48,6 +49,7 @@ const notifySettingsUpdated = () => {
 export function PopupUi({ initialSettings, commands }: Props) {
     const dictionaryProvider = useMemo(() => new DictionaryProvider(new ExtensionDictionaryStorage()), []);
     const settingsProvider = useMemo(() => new SettingsProvider(new ExtensionSettingsStorage()), []);
+    const termDictionaries = useMemo(() => extensionTermDictionaries(settingsProvider), [settingsProvider]);
     const [settings, setSettings] = useState(initialSettings);
     const theme = useMemo(() => createTheme(settings.themeType), [settings.themeType]);
 
@@ -144,6 +146,7 @@ export function PopupUi({ initialSettings, commands }: Props) {
                         <Popup
                             commands={commands}
                             dictionaryProvider={dictionaryProvider}
+                            termDictionaries={termDictionaries}
                             logProvider={extensionLogProvider}
                             settings={settings}
                             onSettingsChanged={handleSettingsChanged}

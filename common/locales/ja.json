@@ -767,7 +767,35 @@
         "autoCopyableTracks": "自動コピー対象の字幕トラック",
         "ankiConnected": "Connected to Anki",
         "translationField": "Translation Field",
-        "subtitleBackground": "Subtitle background"
+        "subtitleBackground": "Subtitle background",
+        "wordLookup": "Word lookup",
+        "dictionaryProvider": "Dictionary",
+        "dictionaryProviderYomitan": "External Yomitan",
+        "dictionaryProviderBuiltIn": "Built-in dictionaries",
+        "dictionaryLanguage": "Subtitle language",
+        "dictionaryLanguageHelperText": "The language code of subtitle track 1, such as nl. Only dictionaries for this language are used.",
+        "termDictionaries": "Imported dictionaries",
+        "termDictionariesStoredInApp": "Stored in this browser's web app. The extension keeps its own.",
+        "termDictionariesStoredInExtension": "Stored in the extension, for the web app and streaming sites alike.",
+        "termDictionariesImportInExtension": "Stored in the extension. Import, replace and remove them in the extension's settings page.",
+        "termDictionariesUpdateExtension": "Update the extension to use built-in dictionaries.",
+        "termDictionariesUnsupportedBrowser": "This browser cannot store built-in dictionaries. Update it to use them.",
+        "termDictionaryImport": "Import Yomitan dictionaries",
+        "termDictionaryImporting": "Importing {{name}}: {{done}} of {{total}} banks",
+        "termDictionaryImportFailed": "{{name}} was not imported: {{message}}",
+        "termDictionaryLanguagePrompt": "{{title}} does not say which language it defines. Enter its language code, such as nl, to import it.",
+        "termDictionaryLanguage": "Language code",
+        "termDictionaryImportWithLanguage": "Import",
+        "termDictionaryNone": "No dictionaries imported yet.",
+        "termDictionaryStatus": {
+            "importing": "Importing",
+            "failed": "Import stopped; import it again"
+        },
+        "termDictionaryEnable": "Use {{title}}",
+        "termDictionaryMoveUp": "Move {{title}} up",
+        "termDictionaryMoveDown": "Move {{title}} down",
+        "termDictionaryReplace": "Replace",
+        "termDictionaryRemove": "Remove {{title}}"
     },
     "statistics": {
         "title": "統計",
@@ -902,7 +930,12 @@
             "noDictionary": "Set a Yomitan URL for subtitle track 1 to look up words",
             "dictionaryUnavailable": "Yomitan is not reachable. Is the Yomitan API running?",
             "mining": "Mining failed: {{message}}",
-            "known": "Not saved as known."
-        }
+            "known": "Not saved as known.",
+            "noBuiltInLanguage": "Set the subtitle language for built-in dictionaries in settings to look up words",
+            "noBuiltInDictionary": "No enabled dictionary matches this subtitle language",
+            "builtInUnavailable": "The imported dictionaries could not be read. Try again, or import them again in settings."
+        },
+        "via": "via {{form}}",
+        "meanings": "Meanings"
     }
 }

@@ -17,6 +17,8 @@ import SettingsSection from '@project/common/components/SettingsSection';
 import SwitchLabelWithHoverEffect from '@project/common/components/SwitchLabelWithHoverEffect';
 import type { DictionaryProvider } from '@project/common/dictionary-db';
 import type { LogProvider } from '@project/common/util/log';
+import TermDictionariesSettings from '@project/common/components/TermDictionariesSettings';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 
 interface SettingsFormPageConfig extends PageConfig {
     faviconUrl: string;
@@ -62,6 +64,8 @@ interface Props {
     insideApp?: boolean;
     appVersionRepoPath?: string;
     dictionaryProvider: DictionaryProvider;
+    /** Imported dictionaries, or undefined where Built-in is unavailable. */
+    termDictionaries?: TermDictionaryClient;
     logProvider: LogProvider;
     settings: AsbplayerSettings;
     profiles: Profile[];
@@ -109,6 +113,7 @@ export default function SettingsForm({
     extensionInstalled,
     extensionVersion,
     extensionSupportsIPlusOne,
+    termDictionaries,
     insideApp,
     scrollToId,
     chromeKeyBinds,
@@ -198,6 +203,15 @@ export default function SettingsForm({
                             labelPlacement="start"
                         />
                     )}
+                </section>
+                <section id="word-lookup">
+                    <Stack spacing={1}>
+                        <TermDictionariesSettings
+                            client={termDictionaries}
+                            settings={settings}
+                            onSettingsChanged={onSettingsChanged}
+                        />
+                    </Stack>
                 </section>
                 <section id="subtitle-appearance">
                     <SettingsSection>{t('settings.subtitles')}</SettingsSection>
