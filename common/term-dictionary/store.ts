@@ -12,7 +12,8 @@ export interface DictionaryRecord extends Omit<DictionaryIndex, 'sourceLanguage'
     /** `staging` is importing, or was left by an import that stopped; `retired` waits for its database to be deleted. */
     readonly state: 'staging' | 'ready' | 'retired';
     readonly termCount: number;
-    readonly maxTermWords: number;
+    /** Missing on a record from an importer that predates the count. */
+    readonly maxTermWords?: number;
     readonly importedAt: number;
     /** The IndexedDB database holding this revision's rows. */
     readonly database: string;
@@ -115,7 +116,10 @@ async function importLocked(
     }
     const existing = await dropUnfinished(db, index.title);
     const same = existing.find((d) => d.state === 'ready' && d.revision === index.revision);
-    if (same && (await Dexie.exists(same.database))) return same;
+    // A record from an older importer lacks maxTermWords, so it is rewritten.
+    if (same && same.maxTermWords !== undefined && (await Dexie.exists(same.database))) {
+        return same;
+    }
     signal?.throwIfAborted();
 
     const staged = await db.transaction('rw', db.dictionaries, async () => {
@@ -185,13 +189,25 @@ async function dropUnfinished(db: TermDictionaryDatabase, title: string) {
     return records;
 }
 
-/** Drops revisions left by stopped imports or unfinished deletes, skipping titles an import or removal holds. */
+/**
+ * Drops revisions left by stopped imports or unfinished deletes, skipping titles an import or removal holds. Each
+ * title is cleaned on its own, so a delete blocked by an open connection stalls only that title. It resolves only
+ * once every delete finishes, so callers start it without awaiting it.
+ */
 export async function recoverDictionaries(db: TermDictionaryDatabase) {
     const unfinished = (await db.dictionaries.toArray()).filter((d) => d.state !== 'ready');
-    for (const title of new Set(unfinished.map((d) => d.title))) {
-        await navigator.locks.request(db.titleLock(title), { ifAvailable: true }, async (lock) => {
-            if (lock) await dropUnfinished(db, title);
-        });
+    const settled = await Promise.allSettled(
+        [...new Set(unfinished.map((d) => d.title))].map((title) =>
+            navigator.locks.request(db.titleLock(title), { ifAvailable: true }, async (lock) => {
+                if (lock) {
+                    await dropUnfinished(db, title);
+                }
+            })
+        )
+    );
+    const failed = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+    if (failed) {
+        throw failed.reason;
     }
 }
 
@@ -240,7 +256,8 @@ async function readRevisions<T>(
 
 export function termSource(ready: readonly DictionaryRecord[]): TermSource {
     return {
-        maxTermWords: ready.reduce((most, d) => Math.max(most, d.maxTermWords), 0),
+        // A record without a count allows phrases up to lookup's cap.
+        maxTermWords: ready.reduce((most, d) => Math.max(most, d.maxTermWords ?? Infinity), 0),
         async get(terms) {
             const found = new Map<string, TermRow[]>();
             if (terms.length === 0) return found;

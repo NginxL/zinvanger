@@ -45,7 +45,10 @@ export class TermDictionary {
         return this.db.dictionaries.toArray();
     }
 
-    /** Deletes revisions that a closed tab left mid-import or mid-delete. Run it at startup. */
+    /**
+     * Deletes revisions that a closed tab left mid-import or mid-delete. Start it at startup without awaiting it: it
+     * resolves only when every delete finishes, and an open connection to a revision can block a delete.
+     */
     recover(): Promise<void> {
         return recoverDictionaries(this.db);
     }

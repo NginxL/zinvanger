@@ -108,12 +108,50 @@ const summary = (result: LookupResult) =>
 
 const databases = async () => (await indexedDB.databases()).map((d) => d.name);
 
-/** Resolves once a request for an exclusive hold on `name` is waiting. */
-async function exclusiveQueued(name: string) {
-    while (!(await navigator.locks.query()).pending?.some((l) => l.name === name && l.mode === 'exclusive')) {
+const timedOut = async (what: string) =>
+    new Error(`Timed out waiting until ${what}; Web Locks: ${JSON.stringify(await navigator.locks.query())}`);
+
+/** Polls `check` until it holds, failing after two seconds so a regression fails instead of hanging. */
+async function until(check: () => Promise<boolean>, what: string) {
+    const deadline = Date.now() + 2000;
+    while (!(await check())) {
+        if (Date.now() > deadline) {
+            throw await timedOut(what);
+        }
         // Let pending IndexedDB work run between checks.
         await new Promise((resolve) => setImmediate(resolve));
     }
+}
+
+/** Settles with `promise`, or fails after two seconds. */
+async function within<T>(promise: Promise<T>, what: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => void timedOut(what).then(reject), 2000);
+    });
+    try {
+        return await Promise.race([promise, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** Resolves once a request for an exclusive hold on `name` is waiting. */
+const exclusiveQueued = (name: string) =>
+    until(
+        async () => !!(await navigator.locks.query()).pending?.some((l) => l.name === name && l.mode === 'exclusive'),
+        `an exclusive request for ${name} is queued`
+    );
+
+/** Opens a raw connection that ignores requests to close, so it blocks deleting its database until closed. */
+async function holdOpen(database: string) {
+    const held = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(database);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    const deleteRequested = new Promise((resolve) => (held.onversionchange = resolve));
+    return { held, deleteRequested };
 }
 
 /** Runs `gate` in place of opening the named databases' connections, then opens them. */
@@ -408,7 +446,7 @@ describe('TermDictionary import', () => {
         });
         try {
             const inFlight = ging();
-            await reachedRedirect;
+            await within(reachedRedirect, 'the lookup reached its redirect read');
             const importing = dictionary.import(v3);
             await exclusiveQueued(db.catalogLock);
             const next = ging();
@@ -422,6 +460,7 @@ describe('TermDictionary import', () => {
             await importing;
             expect(await next).toEqual(['te voet gaan']);
         } finally {
+            resume();
             gate.mockRestore();
         }
     });
@@ -443,12 +482,16 @@ describe('TermDictionary import', () => {
         let written!: () => void;
         const aWritten = new Promise<void>((resolve) => (written = resolve));
         const importA = tabA.import(v2, { onProgress: (done, count) => void (done === count && written()) });
-        await aWritten;
-        const importB = tabB.import(v3);
-        await exclusiveQueued(dbA.titleLock('nl-nl'));
-        const staging = (await dbA.dictionaries.toArray()).filter((d) => d.state === 'staging');
-        expect(staging.map((d) => d.revision)).toEqual(['2']);
-        publish();
+        let importB: Promise<unknown> | undefined;
+        try {
+            await within(aWritten, 'tab A wrote its staging revision');
+            importB = tabB.import(v3);
+            await exclusiveQueued(dbA.titleLock('nl-nl'));
+            const staging = (await dbA.dictionaries.toArray()).filter((d) => d.state === 'staging');
+            expect(staging.map((d) => d.revision)).toEqual(['2']);
+        } finally {
+            publish();
+        }
         await Promise.all([held, importA, importB]);
         const nl = (await tabA.list()).filter((d) => d.title === 'nl-nl');
         expect(nl.map((d) => [d.revision, d.state])).toEqual([['3', 'ready']]);
@@ -463,21 +506,19 @@ describe('TermDictionary import', () => {
     it('deletes a replaced revision outside the catalog lock, so a held connection stalls only its own title', async () => {
         const dictionary = await importBoth();
         const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
-        const held = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open(old.database);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-        });
-        // The connection ignores the request to close, which blocks the delete until the test closes it.
-        const deleteRequested = new Promise((resolve) => (held.onversionchange = resolve));
+        const { held, deleteRequested } = await holdOpen(old.database);
         const removal = dictionary.remove('nl-nl');
-        await deleteRequested;
-        expect(forms(await click(dictionary, 'Wij gaan.', 'gaan', ['nl-en']))).toEqual(['gaan']);
-        expect((await dictionary.list()).map((d) => [d.title, d.state])).toEqual([
-            ['nl-nl', 'retired'],
-            ['nl-en', 'ready'],
-        ]);
-        held.close();
+        try {
+            await within(deleteRequested, 'the removal asked to delete the old revision');
+            const other = await within(click(dictionary, 'Wij gaan.', 'gaan', ['nl-en']), 'another title answered');
+            expect(forms(other)).toEqual(['gaan']);
+            expect((await dictionary.list()).map((d) => [d.title, d.state])).toEqual([
+                ['nl-nl', 'retired'],
+                ['nl-en', 'ready'],
+            ]);
+        } finally {
+            held.close();
+        }
         await removal;
         expect((await dictionary.list()).map((d) => d.title)).toEqual(['nl-en']);
         expect(await databases()).not.toContain(old.database);
@@ -550,6 +591,39 @@ describe('TermDictionary import', () => {
             ['busy', 'staging'],
         ]);
         expect(await databases()).not.toContain(left.database);
+    });
+
+    it('recovers each title on its own, so a held connection stalls only its own title', async () => {
+        const db = newDb();
+        const dictionary = await importBoth(db);
+        const [nl, en] = await dictionary.list();
+        await db.dictionaries.bulkPut([nl, en].map((d) => ({ ...d, state: 'retired' as const })));
+        const { held, deleteRequested } = await holdOpen(nl.database);
+        const recovery = dictionary.recover();
+        try {
+            await within(deleteRequested, 'recovery asked to delete the first title');
+            await until(async () => !(await databases()).includes(en.database), 'the second title was deleted');
+            expect((await dictionary.list()).map((d) => [d.title, d.state])).toEqual([['nl-nl', 'retired']]);
+        } finally {
+            held.close();
+        }
+        await recovery;
+        expect(await dictionary.list()).toEqual([]);
+        expect(await databases()).not.toContain(nl.database);
+    });
+
+    it('offers phrases from a record without maxTermWords, and rewrites it when the same revision is reimported', async () => {
+        const db = newDb();
+        const dictionary = await importBoth(db);
+        // As written by an importer that predates the count.
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { maxTermWords, ...legacy } = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        await db.dictionaries.put(legacy);
+        expect(forms(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual(['op zoek', 'zoek']);
+        const rewritten = await dictionary.import(nlNl);
+        expect(rewritten).toMatchObject({ revision: '1', state: 'ready', maxTermWords: 3 });
+        expect((await dictionary.list()).find((d) => d.title === 'nl-nl')).toEqual(rewritten);
+        expect(await databases()).not.toContain(legacy.database);
     });
 
     it('creates the revision database even when every bank is empty', async () => {
