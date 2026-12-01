@@ -34,7 +34,8 @@ export interface TermEntry {
 export interface FrequencyEntry {
     readonly term: string;
     readonly reading?: string;
-    readonly value: number;
+    /** Missing when the dictionary gives only a display string that does not start with a number. */
+    readonly value?: number;
     readonly displayValue?: string;
 }
 
@@ -147,12 +148,18 @@ export function parseTermBank(json: unknown, bank: string): TermEntry[] {
 
 function parseFrequency(data: unknown): Omit<FrequencyEntry, 'term'> | undefined {
     if (typeof data === 'number') return { value: data };
+    // Yomitan also reads a number out of a display string such as `7★`.
+    if (typeof data === 'string') {
+        const leading = /^\d+/.exec(data);
+        return leading ? { value: Number(leading[0]), displayValue: data } : { displayValue: data };
+    }
     if (!isRecord(data)) return undefined;
     if (typeof data.value === 'number') {
         return typeof data.displayValue === 'string'
             ? { value: data.value, displayValue: data.displayValue }
             : { value: data.value };
     }
+    if (typeof data.displayValue === 'string') return parseFrequency(data.displayValue);
     if (typeof data.reading === 'string') {
         const inner = parseFrequency(data.frequency);
         return inner && { ...inner, reading: data.reading };
@@ -169,15 +176,8 @@ export function parseTermMetaBank(json: unknown, bank: string): FrequencyEntry[]
         const [term, mode, data] = row;
         if (typeof term !== 'string' || term === '') throw rowError(bank, i, 'term must be a non-empty string');
         if (mode !== 'freq') return;
-        // Yomitan also permits display-only frequencies, which have no numeric rank.
-        if (
-            typeof data === 'string' ||
-            (isRecord(data) && typeof data.reading === 'string' && typeof data.frequency === 'string')
-        ) {
-            return;
-        }
         const frequency = parseFrequency(data);
-        if (!frequency) throw rowError(bank, i, 'frequency must be a number or {value}');
+        if (!frequency) throw rowError(bank, i, 'frequency must be a number, a string or {value}');
         entries.push({ term: normalizeTerm(term), ...frequency });
     });
     return entries;

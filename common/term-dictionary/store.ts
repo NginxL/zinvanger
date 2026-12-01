@@ -1,6 +1,7 @@
 import Dexie from 'dexie';
 import type { EntityTable, Table } from 'dexie';
 import type { DictionaryArchive } from '@project/common/term-dictionary/archive';
+import { normalizeTerm } from '@project/common/term-dictionary/format';
 import type { DictionaryIndex, FrequencyEntry, TermEntry } from '@project/common/term-dictionary/format';
 import type { TermRow, TermSource } from '@project/common/term-dictionary/lookup';
 
@@ -239,6 +240,7 @@ export async function readFrequencies(
     dictionaries: readonly string[],
     language: string
 ): Promise<FrequencyRow[]> {
+    terms = terms.map(normalizeTerm);
     const perRevision = await db.readReady(language, dictionaries, (ready) =>
         Promise.all(
             ready.map((d) =>

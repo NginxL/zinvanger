@@ -239,7 +239,7 @@ describe('TermDictionary lookup', () => {
         });
     });
 
-    it('reads term tags and rank-based frequencies', async () => {
+    it('reads term tags, numeric and display-string frequencies, and normalizes frequency queries', async () => {
         const dictionary = new TermDictionary(newDb());
         const record = await dictionary.import(
             zip({
@@ -250,7 +250,9 @@ describe('TermDictionary lookup', () => {
                     ['huis', 'freq', '7★'],
                     ['huis', 'freq', { reading: 'huis', frequency: 'zeer algemeen' }],
                     ['huis', 'freq', { value: 7, displayValue: '7★' }],
+                    ['huis', 'freq', { displayValue: '12 keer' }],
                     ['huis', 'pitch', { reading: 'huis', pitches: [] }],
+                    ["z'n", 'freq', 3],
                 ],
             })
         );
@@ -260,6 +262,12 @@ describe('TermDictionary lookup', () => {
         expect(await dictionary.frequencies(['huis'], ['freq'], 'nl')).toEqual([
             { term: 'huis', value: 120, dictionary: 'freq' },
             { term: 'huis', value: 7, displayValue: '7★', dictionary: 'freq' },
+            { term: 'huis', reading: 'huis', displayValue: 'zeer algemeen', dictionary: 'freq' },
+            { term: 'huis', value: 7, displayValue: '7★', dictionary: 'freq' },
+            { term: 'huis', value: 12, displayValue: '12 keer', dictionary: 'freq' },
+        ]);
+        expect(await dictionary.frequencies(['z’n'], ['freq'], 'nl')).toEqual([
+            { term: "z'n", value: 3, dictionary: 'freq' },
         ]);
     });
 });
