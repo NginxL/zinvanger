@@ -345,6 +345,30 @@ describe('TermDictionary lookup', () => {
         });
     });
 
+    it('keeps text glosses, ignores unknown gloss types, and drops rows left without glosses', async () => {
+        const dictionary = new TermDictionary(newDb());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('huis', [
+                        { type: 'text', text: 'woning' },
+                        { type: 'video', src: 'huis.mp4' },
+                    ]),
+                    row('fiets', [{ type: 'video', src: 'fiets.mp4' }]),
+                    ['boom', '', null, '', 0, ['plant'], 0, ''],
+                ],
+            })
+        );
+        const huis = await click(dictionary, 'Een huis.', 'huis', ['nl-nl']);
+        expect(huis.kind === 'found' && huis.candidates[0].senses[0].glosses).toEqual([
+            { type: 'text', text: 'woning' },
+        ]);
+        const boom = await click(dictionary, 'Een boom.', 'boom', ['nl-nl']);
+        expect(boom.kind === 'found' && boom.candidates[0].senses[0].definitionTags).toBe('');
+        expect(await click(dictionary, 'Een fiets.', 'fiets', ['nl-nl'])).toEqual({ kind: 'miss', word: 'fiets' });
+    });
+
     it('reads term tags, numeric and display-string frequencies, and normalizes frequency queries', async () => {
         const dictionary = new TermDictionary(newDb());
         const record = await dictionary.import(
@@ -612,6 +636,26 @@ describe('TermDictionary import', () => {
         expect(await databases()).not.toContain(nl.database);
     });
 
+    it('finishes recovering the other titles before reporting a failed delete', async () => {
+        const db = newDb();
+        const dictionary = await importBoth(db);
+        const [nl, en] = await dictionary.list();
+        await db.dictionaries.bulkPut([nl, en].map((d) => ({ ...d, state: 'retired' as const })));
+        const remove = Dexie.delete;
+        const deletes = jest
+            .spyOn(Dexie, 'delete')
+            .mockImplementation((name) =>
+                name === nl.database ? Promise.reject(new Error('injected delete failure')) : remove.call(Dexie, name)
+            );
+        try {
+            await expect(dictionary.recover()).rejects.toThrow('injected delete failure');
+        } finally {
+            deletes.mockRestore();
+        }
+        expect((await dictionary.list()).map((d) => [d.title, d.state])).toEqual([['nl-nl', 'retired']]);
+        expect(await databases()).not.toContain(en.database);
+    });
+
     it('offers phrases from a record without maxTermWords, and rewrites it when the same revision is reimported', async () => {
         const db = newDb();
         const dictionary = await importBoth(db);
@@ -700,9 +744,75 @@ describe('TermDictionary import', () => {
     });
 });
 
-describe('openArchive limits', () => {
+describe('openArchive', () => {
     const bank = zip({ 'index.json': index(), 'term_bank_1.json': [row('gaan', ['x'.repeat(2 ** 21)])] });
     const limits = { maxEntryBytes: 2 ** 30, maxTotalBytes: 2 ** 30, maxRatio: 100 };
+    const archive = (files: Record<string, unknown>) => zip({ 'index.json': index(), ...files });
+    const terms = (...rows: unknown[]) => archive({ 'term_bank_1.json': rows });
+    const withField = (i: number, value: unknown) => row('gaan', ['x']).map((field, j) => (j === i ? value : field));
+    const frequencies = (...rows: unknown[]) => archive({ 'term_meta_bank_1.json': rows });
+
+    it.each([
+        ['an index that is not JSON', zipSync({ 'index.json': strToU8('{') }), 'index.json: invalid JSON'],
+        ['an index that is not an object', archive({ 'index.json': [] }), 'index.json must be a JSON object'],
+        ['an index without a title', archive({ 'index.json': index({ title: '' }) }), 'index.json: "title" is missing'],
+        [
+            'an index without a revision',
+            archive({ 'index.json': index({ revision: undefined }) }),
+            'index.json: "revision" is missing',
+        ],
+        [
+            'an unknown frequency mode',
+            archive({ 'index.json': index({ frequencyMode: 'weird' }) }),
+            'index.json: unknown "frequencyMode" "weird"',
+        ],
+        [
+            'a non-string attribution',
+            archive({ 'index.json': index({ attribution: 5 }) }),
+            'index.json: "attribution" must be a string',
+        ],
+        [
+            'a term bank that is not an array',
+            archive({ 'term_bank_1.json': {} }),
+            'term_bank_1.json must be a JSON array',
+        ],
+        ['a short term row', terms(['gaan']), 'term_bank_1.json row 1: expected 8 fields'],
+        ['an empty term', terms(row('', ['x'])), 'row 1: term must be a non-empty string'],
+        ['a numeric reading', terms(withField(1, 5)), 'row 1: reading must be a string'],
+        ['numeric definition tags', terms(withField(2, 5)), 'row 1: definition tags must be a string or null'],
+        ['numeric rules', terms(withField(3, 5)), 'row 1: rules must be a string'],
+        ['glosses that are not an array', terms(withField(5, 'x')), 'row 1: glosses must be an array'],
+        ['a string sequence', terms(withField(6, '1')), 'row 1: sequence must be a number'],
+        ['null term tags', terms(withField(7, null)), 'row 1: term tags must be a string'],
+        ['a malformed deinflection gloss', terms(row('ging', [['gaan']])), 'row 1: a deinflection gloss must be'],
+        ['a numeric gloss', terms(row('gaan', [5])), 'row 1: a gloss must be a string or an object'],
+        ['a text gloss without text', terms(row('gaan', [{ type: 'text' }])), 'row 1: a text gloss needs "text"'],
+        [
+            'a structured-content gloss without content',
+            terms(row('gaan', [{ type: 'structured-content' }])),
+            'row 1: a structured-content gloss needs "content"',
+        ],
+        [
+            'an image gloss without a path',
+            terms(row('gaan', [{ type: 'image' }])),
+            'row 1: an image gloss needs "path"',
+        ],
+        [
+            'a meta bank that is not an array',
+            archive({ 'term_meta_bank_1.json': {} }),
+            'term_meta_bank_1.json must be a JSON array',
+        ],
+        ['a short meta row', frequencies(['huis', 'freq']), 'term_meta_bank_1.json row 1: expected [term, mode, data]'],
+        ['an empty meta term', frequencies(['', 'freq', 1]), 'row 1: term must be a non-empty string'],
+        ['a frequency object without a value', frequencies(['huis', 'freq', {}]), 'row 1: frequency must be'],
+        [
+            'a reading-keyed frequency without a value',
+            frequencies(['huis', 'freq', { reading: 'huis', frequency: {} }]),
+            'row 1: frequency must be',
+        ],
+    ])('rejects %s with its location', (_, malformed, message) => {
+        expect(() => [...openArchive(malformed).banks()]).toThrow(message);
+    });
 
     it('rejects an entry over the size limit before inflating it', () => {
         expect(() => openArchive(bank, { ...limits, maxEntryBytes: 2 ** 20 })).toThrow(
