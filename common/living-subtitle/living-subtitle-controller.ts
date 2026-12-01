@@ -5,6 +5,7 @@ import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, Span } from '@project/common/term-dictionary';
 import type { AsbplayerSettings } from '@project/common/settings';
 import { splitWords } from '@project/common/term-dictionary/lookup';
+import { senseHtml } from '@project/common/term-dictionary/render';
 
 export interface LivingSubtitleTarget {
     readonly video: string;
@@ -83,12 +84,10 @@ export const knownLemmas = (definition: LivingSubtitleDefinitionResult): readonl
     return selected.sense.via === undefined ? selected.candidate.lemmas : [selected.sense.headword];
 };
 
-/** The selected meaning as Anki field text. */
+/** The selected meaning as Anki field HTML, built from allowed elements only. */
 export const minedDefinition = (definition: LivingSubtitleDefinitionResult): string | undefined => {
-    const text = selectedSense(definition)
-        ?.sense.glosses.filter((gloss): gloss is string => typeof gloss === 'string')
-        .join('; ');
-    return text || undefined;
+    const selected = selectedSense(definition);
+    return (selected && senseHtml(selected.sense)) || undefined;
 };
 
 export interface LivingSubtitleState {

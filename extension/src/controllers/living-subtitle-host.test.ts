@@ -156,6 +156,35 @@ describe('LivingSubtitleHost', () => {
         host.unbind();
     });
 
+    it('carries a meaning chosen in the card frame back to the controller', async () => {
+        const { host, context, span, click, lastModel } = setup();
+        const meaning = (dictionary: string, gloss: string) => ({
+            headword: 'zetten',
+            dictionary,
+            definitionTags: '',
+            termTags: '',
+            glosses: [gloss],
+        });
+        context.lookup.mockResolvedValueOnce({
+            kind: 'found',
+            candidates: [
+                {
+                    form: 'zet',
+                    span: { start: 4, end: 7 },
+                    lemmas: ['zetten'],
+                    senses: [meaning('nl-nl', 'plaatsen'), meaning('nl-en', 'to put')],
+                },
+            ],
+        });
+        click(span, span.firstChild!, 5);
+        await flush();
+        (host as any).action({ type: 'select-sense', candidate: 0, sense: 1 });
+        await flush();
+        expect(lastModel().definition.selected).toEqual({ candidate: 0, sense: 1 });
+        expect(minedDefinition(lastModel().definition)).toBe('to put');
+        host.unbind();
+    });
+
     it('ignores clicks on the translation track', async () => {
         const { host, context, englishSpan, click, card } = setup();
         click(englishSpan, englishSpan.firstChild!, 4);
