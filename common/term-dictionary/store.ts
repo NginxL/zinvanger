@@ -9,7 +9,8 @@ import type { TermRow, TermSource } from '@project/common/term-dictionary/lookup
 export interface DictionaryRecord extends Omit<DictionaryIndex, 'sourceLanguage'> {
     readonly id: number;
     readonly sourceLanguage: string;
-    readonly state: 'staging' | 'ready';
+    /** `staging` is importing, or was left by an import that stopped; `retired` waits for its database to be deleted. */
+    readonly state: 'staging' | 'ready' | 'retired';
     readonly termCount: number;
     readonly maxTermWords: number;
     readonly importedAt: number;
@@ -21,6 +22,7 @@ export interface FrequencyRow extends FrequencyEntry {
     readonly dictionary: string;
 }
 
+/** The importer's view of a revision database. Readers open it without a schema, so they never create one. */
 class RevisionDatabase extends Dexie {
     terms!: Table<TermEntry, number>;
     frequencies!: Table<FrequencyEntry, number>;
@@ -62,6 +64,7 @@ export class TermDictionaryDatabase extends Dexie {
         });
     }
 
+    /** Callers hold the title lock and not the catalog lock: a connection that blocks a delete stalls only that title. */
     async drop(records: readonly DictionaryRecord[]) {
         for (const { id, database } of records) {
             await Dexie.delete(database);
@@ -110,11 +113,9 @@ async function importLocked(
     if (!sourceLanguage) {
         throw new Error(`${index.title} does not say which language it defines; choose its language to import it`);
     }
-    const existing = await db.dictionaries.where('title').equals(index.title).toArray();
+    const existing = await dropUnfinished(db, index.title);
     const same = existing.find((d) => d.state === 'ready' && d.revision === index.revision);
-    // Revisions left by an import that was closed mid-way, or a replaced one whose drop failed.
-    await db.drop(existing.filter((d) => d.state === 'staging'));
-    if (same) return same;
+    if (same && (await Dexie.exists(same.database))) return same;
     signal?.throwIfAborted();
 
     const staged = await db.transaction('rw', db.dictionaries, async () => {
@@ -133,6 +134,8 @@ async function importLocked(
     });
     const revision = new RevisionDatabase(staged.database);
     try {
+        // Created up front, so a dictionary whose banks are all empty still has a database to read.
+        await revision.open();
         let maxTermWords = 0;
         let termCount = 0;
         let banksDone = 0;
@@ -149,22 +152,23 @@ async function importLocked(
         signal?.throwIfAborted();
         const ready: DictionaryRecord = { ...staged, state: 'ready', termCount, maxTermWords };
         revision.close();
-        await navigator.locks.request(db.catalogLock, async () => {
+        // Async callbacks: Node's Web Locks release at once when a callback returns a Dexie promise, a non-native thenable.
+        const retired = await navigator.locks.request(db.catalogLock, { signal }, async () => {
             signal?.throwIfAborted();
-            const replaced = await db.transaction('rw', db.dictionaries, async () => {
+            return db.transaction('rw', db.dictionaries, async () => {
                 const previous = await db.dictionaries.where('title').equals(index.title).toArray();
                 if (!previous.some((d) => d.id === staged.id && d.state === 'staging')) {
                     throw new Error('Dictionary import was superseded');
                 }
                 const retired = previous
                     .filter((d) => d.state === 'ready')
-                    .map((d) => ({ ...d, state: 'staging' as const }));
+                    .map((d) => ({ ...d, state: 'retired' as const }));
                 await db.dictionaries.bulkPut([...retired, ready]);
                 return retired;
             });
-            // The next import of this title drops a retired revision if this fails.
-            await db.drop(replaced).catch(() => undefined);
         });
+        // The next import of this title, or recover(), drops a retired revision if this fails.
+        await db.drop(retired).catch(() => undefined);
         return ready;
     } catch (e) {
         revision.close();
@@ -174,43 +178,64 @@ async function importLocked(
     }
 }
 
-/** Sweep interrupted imports and retired revisions. A live importer holds its title lock. */
-export async function listDictionaries(db: TermDictionaryDatabase) {
-    const records = await db.dictionaries.toArray();
-    const staged = records.filter((d) => d.state === 'staging');
-    if (!staged.length) return records;
-    for (const title of new Set(staged.map((d) => d.title))) {
+/** Drops a title's staging and retired revisions. The caller holds the title lock, so none of them is in use. */
+async function dropUnfinished(db: TermDictionaryDatabase, title: string) {
+    const records = await db.dictionaries.where('title').equals(title).toArray();
+    await db.drop(records.filter((d) => d.state !== 'ready'));
+    return records;
+}
+
+/** Drops revisions left by stopped imports or unfinished deletes, skipping titles an import or removal holds. */
+export async function recoverDictionaries(db: TermDictionaryDatabase) {
+    const unfinished = (await db.dictionaries.toArray()).filter((d) => d.state !== 'ready');
+    for (const title of new Set(unfinished.map((d) => d.title))) {
         await navigator.locks.request(db.titleLock(title), { ifAvailable: true }, async (lock) => {
-            if (lock) {
-                const current = await db.dictionaries.where('title').equals(title).toArray();
-                await db.drop(current.filter((d) => d.state === 'staging'));
-            }
+            if (lock) await dropUnfinished(db, title);
         });
     }
-    return db.dictionaries.toArray();
 }
 
 export async function removeDictionary(db: TermDictionaryDatabase, title: string) {
-    await navigator.locks.request(db.titleLock(title), () =>
-        navigator.locks.request(db.catalogLock, async () => {
-            const retired = await db.transaction('rw', db.dictionaries, async () => {
+    await navigator.locks.request(db.titleLock(title), async () => {
+        const retired = await navigator.locks.request(db.catalogLock, async () =>
+            db.transaction('rw', db.dictionaries, async () => {
                 const records = await db.dictionaries.where('title').equals(title).toArray();
-                const staging = records.map((d) => ({ ...d, state: 'staging' as const }));
-                await db.dictionaries.bulkPut(staging);
-                return staging;
-            });
-            await db.drop(retired);
-        })
-    );
+                const retired = records.map((d) => ({ ...d, state: 'retired' as const }));
+                await db.dictionaries.bulkPut(retired);
+                return retired;
+            })
+        );
+        await db.drop(retired);
+    });
 }
 
-async function readRevision<T>(record: DictionaryRecord, read: (revision: RevisionDatabase) => Promise<T>): Promise<T> {
-    const revision = new RevisionDatabase(record.database);
-    try {
-        return await read(revision);
-    } finally {
-        revision.close();
-    }
+/**
+ * Reads each revision. On a failure it still waits for the other reads, so no read outlives the caller's catalog lock.
+ * A missing revision database is a storage error, not a miss.
+ */
+async function readRevisions<T>(
+    ready: readonly DictionaryRecord[],
+    read: (revision: Dexie, record: DictionaryRecord) => Promise<T[]>
+): Promise<T[]> {
+    const settled = await Promise.allSettled(
+        ready.map(async (record) => {
+            // No declared schema: opening a missing database fails instead of creating an empty one.
+            const revision = new Dexie(record.database);
+            try {
+                await revision.open().catch((e: unknown) => {
+                    throw e instanceof Dexie.NoSuchDatabaseError
+                        ? new Error(`The stored rows of ${record.title} are missing; import it again`)
+                        : e;
+                });
+                return await read(revision, record);
+            } finally {
+                revision.close();
+            }
+        })
+    );
+    const failed = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+    if (failed) throw failed.reason;
+    return settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : []));
 }
 
 export function termSource(ready: readonly DictionaryRecord[]): TermSource {
@@ -219,17 +244,13 @@ export function termSource(ready: readonly DictionaryRecord[]): TermSource {
         async get(terms) {
             const found = new Map<string, TermRow[]>();
             if (terms.length === 0) return found;
-            const perRevision = await Promise.all(
-                ready.map((d) =>
-                    readRevision(d, async (r) =>
-                        (await r.terms.where('term').anyOf(terms).toArray()).map((entry) => ({
-                            ...entry,
-                            dictionary: d.title,
-                        }))
-                    )
-                )
+            const rows = await readRevisions(ready, async (r, d) =>
+                (await r.table<TermEntry, number>('terms').where('term').anyOf(terms).toArray()).map((entry) => ({
+                    ...entry,
+                    dictionary: d.title,
+                }))
             );
-            for (const row of perRevision.flat()) {
+            for (const row of rows) {
                 const rows = found.get(row.term) ?? [];
                 rows.push(row);
                 found.set(row.term, rows);
@@ -246,17 +267,12 @@ export async function readFrequencies(
     language: string
 ): Promise<FrequencyRow[]> {
     terms = terms.map(normalizeTerm);
-    const perRevision = await db.readReady(language, dictionaries, (ready) =>
-        Promise.all(
-            ready.map((d) =>
-                readRevision(d, async (r) =>
-                    (await r.frequencies.where('term').anyOf(terms).toArray()).map((entry) => ({
-                        ...entry,
-                        dictionary: d.title,
-                    }))
-                )
+    const rows = await db.readReady(language, dictionaries, (ready) =>
+        readRevisions(ready, async (r, d) =>
+            (await r.table<FrequencyEntry, number>('frequencies').where('term').anyOf(terms).toArray()).map(
+                (entry) => ({ ...entry, dictionary: d.title })
             )
         )
     );
-    return perRevision.flat().sort((a, b) => dictionaries.indexOf(a.dictionary) - dictionaries.indexOf(b.dictionary));
+    return rows.sort((a, b) => dictionaries.indexOf(a.dictionary) - dictionaries.indexOf(b.dictionary));
 }

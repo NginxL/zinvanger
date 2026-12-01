@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
+import Dexie from 'dexie';
 import { strToU8, zipSync } from 'fflate';
 import { openArchive, TermDictionary, TermDictionaryDatabase } from '@project/common/term-dictionary';
 import type { LookupResult, TermSource } from '@project/common/term-dictionary';
@@ -104,6 +105,24 @@ const summary = (result: LookupResult) =>
               lemmas: c.lemmas,
               senses: c.senses.map((s) => `${s.dictionary}:${s.headword}${s.via ? `<${s.via}` : ''}`),
           }));
+
+const databases = async () => (await indexedDB.databases()).map((d) => d.name);
+
+/** Resolves once a request for an exclusive hold on `name` is waiting. */
+async function exclusiveQueued(name: string) {
+    while (!(await navigator.locks.query()).pending?.some((l) => l.name === name && l.mode === 'exclusive')) {
+        // Let pending IndexedDB work run between checks.
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+}
+
+/** Runs `gate` in place of opening the named databases' connections, then opens them. */
+function gateOpens(gate: (name: string) => Promise<void>) {
+    const open = Dexie.prototype.open;
+    return jest.spyOn(Dexie.prototype, 'open').mockImplementation(function (this: Dexie) {
+        return Dexie.Promise.resolve(gate(this.name)).then(() => open.call(this));
+    });
+}
 
 const forms = (result: LookupResult) => (result.kind === 'found' ? result.candidates.map((c) => c.form) : []);
 
@@ -363,7 +382,9 @@ describe('TermDictionary import', () => {
     });
 
     it('follows a redirect within the revision the lookup started on', async () => {
-        const dictionary = await importBoth();
+        const db = newDb();
+        const dictionary = await importBoth(db);
+        const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
         const v3 = zip({
             'index.json': index({ revision: '3' }),
             'term_bank_1.json': [row('gaan', ['nieuwe betekenis']), row('lopen', ['te voet gaan'])],
@@ -371,25 +392,64 @@ describe('TermDictionary import', () => {
         });
         const ging = async () => {
             const result = await click(dictionary, 'Hij ging.', 'ging', ['nl-nl']);
-            return result.kind === 'found' ? JSON.stringify(result.candidates[0].senses[0].glosses) : result.kind;
+            return result.kind === 'found' ? result.candidates[0].senses[0].glosses : result.kind;
         };
-        const started: Promise<string>[] = [];
-        const onProgress = (done: number, count: number) => {
-            if (done === count) for (let i = 0; i < 5; i++) started.push(ging());
-        };
-        await dictionary.import(v3, { onProgress });
-        const seen = new Set([...(await Promise.all(started)), await ging()]);
-        expect([...seen].every((g) => g === '["gaan: zich verplaatsen"]' || g === '["te voet gaan"]')).toBe(true);
+        // Stop the first lookup between reading `ging` and reading its redirect target.
+        let opens = 0;
+        let atRedirect!: () => void;
+        let resume!: () => void;
+        const reachedRedirect = new Promise<void>((resolve) => (atRedirect = resolve));
+        const resumed = new Promise<void>((resolve) => (resume = resolve));
+        const gate = gateOpens(async (name) => {
+            if (name === old.database && ++opens === 2) {
+                atRedirect();
+                await resumed;
+            }
+        });
+        try {
+            const inFlight = ging();
+            await reachedRedirect;
+            const importing = dictionary.import(v3);
+            await exclusiveQueued(db.catalogLock);
+            const next = ging();
+            const nl = await db.dictionaries.where('title').equals('nl-nl').toArray();
+            expect(nl.map((d) => [d.revision, d.state])).toEqual([
+                ['1', 'ready'],
+                ['3', 'staging'],
+            ]);
+            resume();
+            expect(await inFlight).toEqual(['gaan: zich verplaatsen']);
+            await importing;
+            expect(await next).toEqual(['te voet gaan']);
+        } finally {
+            gate.mockRestore();
+        }
     });
 
     it('runs one import or remove of a title at a time, across database instances', async () => {
         const name = `term-dictionary-test-${dbCount++}`;
         await importBoth(new TermDictionaryDatabase(name));
-        const tabA = new TermDictionary(new TermDictionaryDatabase(name));
+        const dbA = new TermDictionaryDatabase(name);
+        const tabA = new TermDictionary(dbA);
         const tabB = new TermDictionary(new TermDictionaryDatabase(name));
         const v3 = zip({ 'index.json': index({ revision: '3' }), 'term_bank_1.json': [row('gaan', ['derde'])] });
 
-        await Promise.all([tabA.import(v2), tabB.import(v3)]);
+        // Hold publication, so tab A keeps its title lock after writing its staging revision.
+        let publish!: () => void;
+        const held = navigator.locks.request(
+            dbA.catalogLock,
+            () => new Promise<void>((resolve) => (publish = resolve))
+        );
+        let written!: () => void;
+        const aWritten = new Promise<void>((resolve) => (written = resolve));
+        const importA = tabA.import(v2, { onProgress: (done, count) => void (done === count && written()) });
+        await aWritten;
+        const importB = tabB.import(v3);
+        await exclusiveQueued(dbA.titleLock('nl-nl'));
+        const staging = (await dbA.dictionaries.toArray()).filter((d) => d.state === 'staging');
+        expect(staging.map((d) => d.revision)).toEqual(['2']);
+        publish();
+        await Promise.all([held, importA, importB]);
         const nl = (await tabA.list()).filter((d) => d.title === 'nl-nl');
         expect(nl.map((d) => [d.revision, d.state])).toEqual([['3', 'ready']]);
         expect(await glossOf(tabB)).toEqual(['derde']);
@@ -397,8 +457,105 @@ describe('TermDictionary import', () => {
         await Promise.all([tabA.import(v2), tabB.remove('nl-nl')]);
         expect((await tabA.list()).map((d) => d.title)).toEqual(['nl-en']);
         expect(await glossOf(tabA)).toEqual({ kind: 'miss', word: 'gaan' });
-        const names = (await indexedDB.databases()).map((d) => d.name);
-        expect(names.filter((n) => n?.startsWith(`${name}-`))).toEqual([(await tabA.list())[0].database]);
+        expect((await databases()).filter((n) => n?.startsWith(`${name}-`))).toEqual([(await tabA.list())[0].database]);
+    });
+
+    it('deletes a replaced revision outside the catalog lock, so a held connection stalls only its own title', async () => {
+        const dictionary = await importBoth();
+        const old = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        const held = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open(old.database);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        // The connection ignores the request to close, which blocks the delete until the test closes it.
+        const deleteRequested = new Promise((resolve) => (held.onversionchange = resolve));
+        const removal = dictionary.remove('nl-nl');
+        await deleteRequested;
+        expect(forms(await click(dictionary, 'Wij gaan.', 'gaan', ['nl-en']))).toEqual(['gaan']);
+        expect((await dictionary.list()).map((d) => [d.title, d.state])).toEqual([
+            ['nl-nl', 'retired'],
+            ['nl-en', 'ready'],
+        ]);
+        held.close();
+        await removal;
+        expect((await dictionary.list()).map((d) => d.title)).toEqual(['nl-en']);
+        expect(await databases()).not.toContain(old.database);
+    });
+
+    it('waits for every revision read before releasing the snapshot when one read fails', async () => {
+        const dictionary = await importBoth();
+        const records = await dictionary.list();
+        const failing = records.find((d) => d.title === 'nl-nl')!.database;
+        const slow = records.find((d) => d.title === 'nl-en')!.database;
+        let failed!: () => void;
+        const failure = new Promise<void>((resolve) => (failed = resolve));
+        const gate = gateOpens(async (name) => {
+            if (name === failing) {
+                failed();
+                throw new Error('injected read failure');
+            }
+            if (name === slow) await failure;
+        });
+        const close = Dexie.prototype.close;
+        const log: string[] = [];
+        const closes = jest.spyOn(Dexie.prototype, 'close').mockImplementation(function (this: Dexie, options) {
+            if (this.name === slow) log.push('nl-en closed');
+            return close.call(this, options);
+        });
+        try {
+            await expect(
+                click(dictionary, 'Wij gaan.', 'gaan').catch((e) => {
+                    log.push('lookup rejected');
+                    throw e;
+                })
+            ).rejects.toThrow('injected read failure');
+        } finally {
+            gate.mockRestore();
+            closes.mockRestore();
+        }
+        expect(log).toEqual(['nl-en closed', 'lookup rejected']);
+    });
+
+    it('reports a missing revision database as an error and repairs it on reimport', async () => {
+        const dictionary = await importBoth();
+        const lost = (await dictionary.list()).find((d) => d.title === 'nl-nl')!;
+        await Dexie.delete(lost.database);
+        await expect(glossOf(dictionary)).rejects.toThrow('The stored rows of nl-nl are missing; import it again');
+        expect(await databases()).not.toContain(lost.database);
+        const repaired = await dictionary.import(nlNl);
+        expect(repaired.database).not.toBe(lost.database);
+        expect(await glossOf(dictionary)).toEqual(['gaan: zich verplaatsen']);
+    });
+
+    it('recovers revisions left mid-import, skipping a title that is busy', async () => {
+        const db = newDb();
+        const dictionary = await importBoth(db);
+        const ready = (await dictionary.list()).find((d) => d.title === 'nl-en')!;
+        const left = { ...ready, state: 'staging' as const, revision: '2', database: `${db.name}-left` };
+        const busy = { ...left, title: 'busy', database: `${db.name}-busy` };
+        await db.dictionaries.bulkPut([
+            { ...left, id: 100 },
+            { ...busy, id: 101 },
+        ]);
+        const leftRows = new Dexie(left.database);
+        leftRows.version(1).stores({ terms: '++, term' });
+        await leftRows.open();
+        leftRows.close();
+        expect(await databases()).toContain(left.database);
+        await navigator.locks.request(db.titleLock('busy'), () => dictionary.recover());
+        expect((await dictionary.list()).map((d) => [d.title, d.state])).toEqual([
+            ['nl-nl', 'ready'],
+            ['nl-en', 'ready'],
+            ['busy', 'staging'],
+        ]);
+        expect(await databases()).not.toContain(left.database);
+    });
+
+    it('creates the revision database even when every bank is empty', async () => {
+        const dictionary = new TermDictionary(newDb());
+        await dictionary.import(zip({ 'index.json': index(), 'term_bank_1.json': [] }));
+        expect(await click(dictionary, 'Wij gaan.', 'gaan', ['nl-nl'])).toEqual({ kind: 'miss', word: 'gaan' });
     });
 
     it('treats reimporting the same revision as a no-op', async () => {

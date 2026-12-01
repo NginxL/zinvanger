@@ -3,8 +3,8 @@ import { lookup } from '@project/common/term-dictionary/lookup';
 import type { LookupRequest as MatchRequest, LookupResult } from '@project/common/term-dictionary/lookup';
 import {
     importDictionary,
-    listDictionaries,
     readFrequencies,
+    recoverDictionaries,
     removeDictionary,
     termSource,
     TermDictionaryDatabase,
@@ -40,9 +40,14 @@ export class TermDictionary {
         return importDictionary(this.db, openArchive(bytes), options);
     }
 
-    /** Every revision, including a staging one that is importing. */
+    /** Every revision in the catalog, whatever its state. */
     list(): Promise<DictionaryRecord[]> {
-        return listDictionaries(this.db);
+        return this.db.dictionaries.toArray();
+    }
+
+    /** Deletes revisions that a closed tab left mid-import or mid-delete. Run it at startup. */
+    recover(): Promise<void> {
+        return recoverDictionaries(this.db);
     }
 
     remove(title: string): Promise<void> {
