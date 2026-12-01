@@ -92,7 +92,7 @@ async function importBoth(db = newDb()) {
 const click = (dictionary: TermDictionary, cue: string, word: string, dictionaries = ['nl-nl', 'nl-en']) => {
     const start = cue.indexOf(word);
     if (start < 0) throw new Error(`${word} is not in ${cue}`);
-    return dictionary.lookup({ cue, span: { start, end: start + word.length }, dictionaries });
+    return dictionary.lookup({ language: 'nl', cue, span: { start, end: start + word.length }, dictionaries });
 };
 
 const summary = (result: LookupResult) =>
@@ -178,6 +178,49 @@ describe('TermDictionary lookup', () => {
         expect(forms(await click(dictionary, 'Ik ben op, zoek naar haar.', 'zoek'))).toEqual(['zoek']);
     });
 
+    it('prefers direct meanings and breaks phrase ties by dictionary order', async () => {
+        const dictionary = await importBoth();
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'extra' }),
+                'term_bank_1.json': [row('goed', ['good']), row('zoek naar', ['search for'])],
+            })
+        );
+        const order = ['extra', 'nl-nl'];
+        expect(summary(await click(dictionary, 'Het is beter.', 'beter', order))).toEqual([
+            { form: 'beter', lemmas: ['beter'], senses: ['nl-nl:beter', 'extra:goed<beter', 'nl-nl:goed<beter'] },
+        ]);
+        expect(forms(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek', order))).toEqual([
+            'zoek naar',
+            'op zoek',
+            'zoek',
+        ]);
+    });
+
+    it('offers long phrases, unifies apostrophes, and skips glosses without text', async () => {
+        const dictionary = new TermDictionary(newDb());
+        const phrase = 'de kat uit de boom kijken';
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row(phrase, ['afwachten']),
+                    row('boom', ['plant']),
+                    row('de boom', [
+                        { type: 'image', path: 'x.png' },
+                        { type: 'structured-content', content: { tag: 'img', path: 'x.png' } },
+                    ]),
+                    row('N’Ko', ['schrift']),
+                    row('schrift', [to('N’Ko')]),
+                ],
+            })
+        );
+        expect(forms(await click(dictionary, phrase, 'boom'))).toEqual([phrase, 'boom']);
+        expect(forms(await click(dictionary, 'de kat uit, de boom kijken', 'boom'))).toEqual(['boom']);
+        expect(forms(await click(dictionary, "N'Ko", "N'Ko"))).toEqual(["N'Ko"]);
+        expect(forms(await click(dictionary, 'schrift', 'schrift'))).toEqual(['schrift']);
+    });
+
     it('reports a miss for an unknown word or a click outside a word', async () => {
         const dictionary = await importBoth();
         expect(await click(dictionary, 'Een fiets.', 'fiets')).toEqual({ kind: 'miss', word: 'fiets' });
@@ -204,6 +247,8 @@ describe('TermDictionary lookup', () => {
                 'term_bank_1.json': [row('huis', ['woning'], 'noun', 'common')],
                 'term_meta_bank_1.json': [
                     ['huis', 'freq', 120],
+                    ['huis', 'freq', '7★'],
+                    ['huis', 'freq', { reading: 'huis', frequency: 'zeer algemeen' }],
                     ['huis', 'freq', { value: 7, displayValue: '7★' }],
                     ['huis', 'pitch', { reading: 'huis', pitches: [] }],
                 ],
@@ -212,7 +257,7 @@ describe('TermDictionary lookup', () => {
         expect(record.frequencyMode).toBe('rank-based');
         const result = await click(dictionary, 'Een huis.', 'huis', ['freq']);
         expect(result.kind === 'found' && result.candidates[0].senses[0].termTags).toBe('common');
-        expect(await dictionary.frequencies(['huis'], ['freq'])).toEqual([
+        expect(await dictionary.frequencies(['huis'], ['freq'], 'nl')).toEqual([
             { term: 'huis', value: 120, dictionary: 'freq' },
             { term: 'huis', value: 7, displayValue: '7★', dictionary: 'freq' },
         ]);
@@ -258,6 +303,45 @@ describe('TermDictionary import', () => {
         const names = (await indexedDB.databases()).map((d) => d.name);
         expect(names).not.toContain(old.database);
         expect(names).toContain((await dictionary.list()).find((d) => d.title === 'nl-nl')!.database);
+    });
+
+    it('follows a redirect within the revision the lookup started on', async () => {
+        const dictionary = await importBoth();
+        const v3 = zip({
+            'index.json': index({ revision: '3' }),
+            'term_bank_1.json': [row('gaan', ['nieuwe betekenis']), row('lopen', ['te voet gaan'])],
+            'term_bank_2.json': [row('ging', [to('lopen')])],
+        });
+        const ging = async () => {
+            const result = await click(dictionary, 'Hij ging.', 'ging', ['nl-nl']);
+            return result.kind === 'found' ? JSON.stringify(result.candidates[0].senses[0].glosses) : result.kind;
+        };
+        const started: Promise<string>[] = [];
+        const onProgress = (done: number, count: number) => {
+            if (done === count) for (let i = 0; i < 5; i++) started.push(ging());
+        };
+        await dictionary.import(v3, { onProgress });
+        const seen = new Set([...(await Promise.all(started)), await ging()]);
+        expect([...seen].every((g) => g === '["gaan: zich verplaatsen"]' || g === '["te voet gaan"]')).toBe(true);
+    });
+
+    it('runs one import or remove of a title at a time, across database instances', async () => {
+        const name = `term-dictionary-test-${dbCount++}`;
+        await importBoth(new TermDictionaryDatabase(name));
+        const tabA = new TermDictionary(new TermDictionaryDatabase(name));
+        const tabB = new TermDictionary(new TermDictionaryDatabase(name));
+        const v3 = zip({ 'index.json': index({ revision: '3' }), 'term_bank_1.json': [row('gaan', ['derde'])] });
+
+        await Promise.all([tabA.import(v2), tabB.import(v3)]);
+        const nl = (await tabA.list()).filter((d) => d.title === 'nl-nl');
+        expect(nl.map((d) => [d.revision, d.state])).toEqual([['3', 'ready']]);
+        expect(await glossOf(tabB)).toEqual(['derde']);
+
+        await Promise.all([tabA.import(v2), tabB.remove('nl-nl')]);
+        expect((await tabA.list()).map((d) => d.title)).toEqual(['nl-en']);
+        expect(await glossOf(tabA)).toEqual({ kind: 'miss', word: 'gaan' });
+        const names = (await indexedDB.databases()).map((d) => d.name);
+        expect(names.filter((n) => n?.startsWith(`${name}-`))).toEqual([(await tabA.list())[0].database]);
     });
 
     it('treats reimporting the same revision as a no-op', async () => {

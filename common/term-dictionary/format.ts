@@ -38,6 +38,8 @@ export interface FrequencyEntry {
     readonly displayValue?: string;
 }
 
+export const normalizeTerm = (term: string) => term.replace(/’/g, "'");
+
 export const isRedirect = (gloss: TermGloss): gloss is TermRedirect => Array.isArray(gloss);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -81,7 +83,7 @@ function parseGloss(gloss: unknown): TermGloss | undefined {
             Array.isArray(rules) &&
             rules.every((r) => typeof r === 'string')
         ) {
-            return gloss as unknown as TermRedirect;
+            return [normalizeTerm(lemma), rules];
         }
         throw new Error('a deinflection gloss must be [lemma, [rules]]');
     }
@@ -130,7 +132,7 @@ export function parseTermBank(json: unknown, bank: string): TermEntry[] {
         }
         if (parsed.length === 0) return;
         entries.push({
-            term,
+            term: normalizeTerm(term),
             reading,
             definitionTags: definitionTags ?? '',
             rules,
@@ -167,9 +169,16 @@ export function parseTermMetaBank(json: unknown, bank: string): FrequencyEntry[]
         const [term, mode, data] = row;
         if (typeof term !== 'string' || term === '') throw rowError(bank, i, 'term must be a non-empty string');
         if (mode !== 'freq') return;
+        // Yomitan also permits display-only frequencies, which have no numeric rank.
+        if (
+            typeof data === 'string' ||
+            (isRecord(data) && typeof data.reading === 'string' && typeof data.frequency === 'string')
+        ) {
+            return;
+        }
         const frequency = parseFrequency(data);
         if (!frequency) throw rowError(bank, i, 'frequency must be a number or {value}');
-        entries.push({ term, ...frequency });
+        entries.push({ term: normalizeTerm(term), ...frequency });
     });
     return entries;
 }

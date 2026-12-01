@@ -131,7 +131,8 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         expect((await top('Het is z’n eigen schuld.', 'z’n')).form).toBe("z'n");
         const zoek = candidates(await click(source, 'Ik ben op zoek naar haar.', 'zoek')).map((c) => c.form);
         expect(zoek).toContain('op zoek');
-        expect((await top('Wat is er aan de hand?', 'aan')).form).toBe('aan de hand');
+        const aan = candidates(await click(source, 'Wat is er aan de hand?', 'aan')).map((c) => c.form);
+        expect(aan.slice(0, 2)).toEqual(['wat is er aan de hand', 'aan de hand']);
     });
 
     it('reports the spike cases and the held-out set', async () => {
@@ -142,7 +143,10 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         );
         const held = await report(source, 'held-out nl', heldOut.cases);
         expect(dev.offered).toBe(dev.total);
-        expect(held.total).toBeGreaterThanOrEqual(40);
+        expect(held.total).toBe(48);
+        // 31 since own meanings rank above redirected ones: `terugkeert` shows its nl-en meaning before `terugkeren`.
+        expect(held.first).toBeGreaterThanOrEqual(31);
+        expect(held.offered).toBeGreaterThanOrEqual(47);
 
         const latencies = [];
         for (let i = 0; i < 5; i++) {

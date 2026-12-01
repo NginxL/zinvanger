@@ -1,6 +1,6 @@
 import { openArchive } from '@project/common/term-dictionary/archive';
 import { lookup } from '@project/common/term-dictionary/lookup';
-import type { LookupRequest, LookupResult } from '@project/common/term-dictionary/lookup';
+import type { LookupRequest as MatchRequest, LookupResult } from '@project/common/term-dictionary/lookup';
 import {
     importDictionary,
     listDictionaries,
@@ -17,7 +17,6 @@ export { splitWords } from '@project/common/term-dictionary/lookup';
 export type {
     Candidate,
     DefinitionGloss,
-    LookupRequest,
     LookupResult,
     SenseGroup,
     Span,
@@ -28,6 +27,10 @@ export type {
 export { TermDictionaryDatabase } from '@project/common/term-dictionary/store';
 export type { DictionaryRecord, FrequencyRow, ImportOptions } from '@project/common/term-dictionary/store';
 
+export interface LookupRequest extends MatchRequest {
+    readonly language: string;
+}
+
 /** Imported Yomitan term dictionaries and lookups over them. */
 export class TermDictionary {
     constructor(private readonly db = new TermDictionaryDatabase()) {}
@@ -37,7 +40,7 @@ export class TermDictionary {
         return importDictionary(this.db, openArchive(bytes), options);
     }
 
-    /** Every revision, including a staging one that is importing or was interrupted. */
+    /** Every revision, including a staging one that is importing. */
     list(): Promise<DictionaryRecord[]> {
         return listDictionaries(this.db);
     }
@@ -48,10 +51,10 @@ export class TermDictionary {
 
     /** A miss is a result; a storage failure throws. */
     async lookup(request: LookupRequest): Promise<LookupResult> {
-        return lookup(await termSource(this.db), request);
+        return this.db.readReady(request.language, request.dictionaries, (ready) => lookup(termSource(ready), request));
     }
 
-    frequencies(terms: readonly string[], dictionaries: readonly string[]): Promise<FrequencyRow[]> {
-        return readFrequencies(this.db, terms, dictionaries);
+    frequencies(terms: readonly string[], dictionaries: readonly string[], language: string): Promise<FrequencyRow[]> {
+        return readFrequencies(this.db, terms, dictionaries, language);
     }
 }
