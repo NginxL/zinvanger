@@ -23,6 +23,11 @@ export interface TermDictionaryClient {
     readonly store?: TermDictionary;
 }
 
+const unavailable = (error: unknown): never => {
+    asbError('term-dictionary', 'Built-in lookup failed:', error);
+    throw new Error('builtInUnavailable');
+};
+
 /** The store owner's client: lookups use the profile's dictionary order and switches. */
 export const localTermDictionaryClient = (
     store: TermDictionary,
@@ -34,19 +39,12 @@ export const localTermDictionaryClient = (
     list: () => store.list(),
     async lookup({ cue, span, language }) {
         if (!language) throw new Error('noBuiltInLanguage');
-        try {
-            const selection = selectDictionaries(
-                await settings.getSingle('termDictionaries'),
-                await store.list(),
-                language
-            );
-            if (selection.dictionaries.length === 0) throw new Error('noBuiltInDictionary');
-            return await store.lookup({ cue, span, ...selection });
-        } catch (error) {
-            if (error instanceof Error && error.message === 'noBuiltInDictionary') throw error;
-            asbError('term-dictionary', 'Built-in lookup failed:', error);
-            throw new Error('builtInUnavailable');
-        }
+        const [enabled, entries] = await Promise.all([settings.getSingle('termDictionaries'), store.list()]).catch(
+            unavailable
+        );
+        const selection = selectDictionaries(enabled, entries, language);
+        if (selection.dictionaries.length === 0) throw new Error('noBuiltInDictionary');
+        return store.lookup({ cue, span, ...selection }).catch(unavailable);
     },
 });
 
