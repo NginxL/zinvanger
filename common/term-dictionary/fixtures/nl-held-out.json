@@ -1,0 +1,266 @@
+{
+    "about": "Held-out Dutch clicks for S15.1. Lines are every ~1/5th distinct caption line of each lesson-04/05 .nl.vtt (YouTube captions, inline timing tags stripped). One content word per line, chosen and labelled before the engine ran on it; the rules were not tuned to this set. expected lists the lemmas a learner should see first, '|' separating acceptable answers.",
+    "cases": [
+        {
+            "source": "bnz00l3r2Hw",
+            "line": "in antwoorden video maken dus als jullie",
+            "word": "antwoorden",
+            "expected": "antwoord",
+            "note": "plural noun here; the verb antwoorden is also a headword"
+        },
+        {
+            "source": "bnz00l3r2Hw",
+            "line": "misschien kunt u nog even een kopje",
+            "word": "kunt",
+            "expected": "kunnen"
+        },
+        {
+            "source": "bnz00l3r2Hw",
+            "line": "dan toegang tot de extra materialen",
+            "word": "materialen",
+            "expected": "materiaal"
+        },
+        {
+            "source": "bnz00l3r2Hw",
+            "line": "maar eh die zijn blijkbaar uitverkocht",
+            "word": "uitverkocht",
+            "expected": "uitverkocht|uitverkopen"
+        },
+        {
+            "source": "bnz00l3r2Hw",
+            "line": "tweede etage ik kan er komen met de trap",
+            "word": "trap",
+            "expected": "trap"
+        },
+        { "source": "h-Gog4k2QB8", "line": "plaats woont is het werkwoord Het", "word": "woont", "expected": "wonen" },
+        {
+            "source": "h-Gog4k2QB8",
+            "line": "slaapt is het werkwoord en in een hotel",
+            "word": "slaapt",
+            "expected": "slapen"
+        },
+        {
+            "source": "h-Gog4k2QB8",
+            "line": "is een vraagwoord dat vraagt naar een",
+            "word": "vraagt",
+            "expected": "vragen"
+        },
+        {
+            "source": "h-Gog4k2QB8",
+            "line": "op de tweede plek staat het werkwoord",
+            "word": "staat",
+            "expected": "staan"
+        },
+        { "source": "nIcviNpjjFs", "line": "Wat moet ik met de sofa doen?", "word": "moet", "expected": "moeten" },
+        {
+            "source": "nIcviNpjjFs",
+            "line": "Pas op voor het SEPARABEL VERBUM",
+            "word": "Pas",
+            "expected": "pas op|oppassen",
+            "note": "imperative of a separable verb; uncertain whether WTY lists 'pas op'"
+        },
+        {
+            "source": "nIcviNpjjFs",
+            "line": "Zet de tafel maar in het midden van de kamer.",
+            "word": "Zet",
+            "expected": "zetten"
+        },
+        {
+            "source": "nIcviNpjjFs",
+            "line": "Goede vraag. In de keuken of in de badkamer, wat denk jij?",
+            "word": "Goede",
+            "expected": "goed"
+        },
+        { "source": "nIcviNpjjFs", "line": "Hang de gordijnen op!", "word": "gordijnen", "expected": "gordijn" },
+        {
+            "source": "yOqd5YOfB5o",
+            "line": "van de video geef ik nog een keer een",
+            "word": "geef",
+            "expected": "geven"
+        },
+        {
+            "source": "yOqd5YOfB5o",
+            "line": "eigenschap in een vrouw? Dat ze kan",
+            "word": "eigenschap",
+            "expected": "eigenschap"
+        },
+        { "source": "yOqd5YOfB5o", "line": "telefoon kijkt. Wacht even hoor.", "word": "kijkt", "expected": "kijken" },
+        {
+            "source": "yOqd5YOfB5o",
+            "line": "controle en je doet gewoon waar je zin",
+            "word": "doet",
+            "expected": "doen"
+        },
+        {
+            "source": "C3VFXoenIZM",
+            "line": "Goed, dank je. En met jou?",
+            "word": "dank",
+            "expected": "dank je|dank",
+            "note": "uncertain: the phrase or the noun are both fair first meanings"
+        },
+        {
+            "source": "C3VFXoenIZM",
+            "line": "Ik ben niet op reis geweest. Ik ben tijdens de vakantie verhuisd.",
+            "word": "verhuisd",
+            "expected": "verhuizen"
+        },
+        {
+            "source": "C3VFXoenIZM",
+            "line": "Is jouw broer op bezoek geweest?",
+            "word": "geweest",
+            "expected": "zijn",
+            "note": "participle of zijn; wezen is also a defensible lemma"
+        },
+        {
+            "source": "C3VFXoenIZM",
+            "line": "De kinderen hebben vaak in het zwembad gespeeld.",
+            "word": "gespeeld",
+            "expected": "spelen"
+        },
+        {
+            "source": "C3VFXoenIZM",
+            "line": "Mijn ouders zijn op bezoek gekomen.",
+            "word": "bezoek",
+            "expected": "op bezoek|bezoek|op bezoek komen"
+        },
+        {
+            "source": "b5AqqlwTTOs",
+            "line": "juweler ben ik zojuist geweest en eh ik",
+            "word": "zojuist",
+            "expected": "zojuist"
+        },
+        {
+            "source": "b5AqqlwTTOs",
+            "line": "uit eten naar restaurant en dan in de",
+            "word": "eten",
+            "expected": "uit eten|eten",
+            "note": "uncertain: uit eten (gaan) is the meaning, eten is the word"
+        },
+        {
+            "source": "b5AqqlwTTOs",
+            "line": "spenderen geworden sinds dat wij Mama en",
+            "word": "geworden",
+            "expected": "worden"
+        },
+        {
+            "source": "b5AqqlwTTOs",
+            "line": "Nederlanders op vrijdagavond Wat doen ze",
+            "word": "vrijdagavond",
+            "expected": "vrijdagavond"
+        },
+        {
+            "source": "b5AqqlwTTOs",
+            "line": "stappen als de kater klein genoeg is en",
+            "word": "kater",
+            "expected": "kater"
+        },
+        {
+            "source": "wVO94eFk0S4",
+            "line": "\"heb je jouw huiswerk gemaakt?\"",
+            "word": "gemaakt",
+            "expected": "maken"
+        },
+        {
+            "source": "wVO94eFk0S4",
+            "line": "en soms zie je foto's of filmpjes om het een beetje leuker te maken.",
+            "word": "leuker",
+            "expected": "leuk"
+        },
+        {
+            "source": "wVO94eFk0S4",
+            "line": "Iets wat steeds terugkeert, something that's recurring, over een langere periode",
+            "word": "terugkeert",
+            "expected": "terugkeren"
+        },
+        {
+            "source": "wVO94eFk0S4",
+            "line": "Dan in de laatste paragraaf gaan we naar het nu.",
+            "word": "laatste",
+            "expected": "laatst|laatste",
+            "note": "uncertain: inflected adjective laatst, also read as laat + superlative"
+        },
+        {
+            "source": "wVO94eFk0S4",
+            "line": "Dan krijg je toegang tot veel meer materialen",
+            "word": "krijg",
+            "expected": "krijgen"
+        },
+        {
+            "source": "xQZ6gFRjrHY",
+            "line": "de link naar mijn video over de ovt",
+            "word": "ovt",
+            "expected": "ovt",
+            "note": "abbreviation of onvoltooid verleden tijd; may be absent"
+        },
+        {
+            "source": "xQZ6gFRjrHY",
+            "line": "klets is de stam om het voltooid",
+            "word": "voltooid",
+            "expected": "voltooid|voltooien"
+        },
+        {
+            "source": "xQZ6gFRjrHY",
+            "line": "het werkwoord is wonen hoe maak je nu",
+            "word": "maak",
+            "expected": "maken"
+        },
+        {
+            "source": "xQZ6gFRjrHY",
+            "line": "je deel wordt dus geleefd bij het",
+            "word": "geleefd",
+            "expected": "leven"
+        },
+        { "source": "xQZ6gFRjrHY", "line": "mijn tante heeft de winkel", "word": "heeft", "expected": "hebben" },
+        {
+            "source": "FOJp--KnmC0",
+            "line": "Soms schrijven we het ook zo in een berichtje, bijvoorbeeld in een Whatsappje of zo.",
+            "word": "berichtje",
+            "expected": "berichtje|bericht"
+        },
+        {
+            "source": "FOJp--KnmC0",
+            "line": "En dat kan het bezittelijk voornaamwoord zijn of het object.",
+            "word": "voornaamwoord",
+            "expected": "voornaamwoord"
+        },
+        {
+            "source": "FOJp--KnmC0",
+            "line": "\"Oh, ik heb hem op bed gelegd.\"",
+            "word": "gelegd",
+            "expected": "leggen"
+        },
+        {
+            "source": "FOJp--KnmC0",
+            "line": "\"Wacht ff, ik kom er zo aan!\"",
+            "word": "kom",
+            "expected": "komen|aankomen",
+            "note": "separable aankomen split across the line"
+        },
+        {
+            "source": "FOJp--KnmC0",
+            "line": "Ik dacht aan het begin dat dit een korte video zou worden",
+            "word": "dacht",
+            "expected": "denken"
+        },
+        {
+            "source": "zQv2EUm4gfU",
+            "line": "Wil je nooit meer iets missen van de",
+            "word": "missen",
+            "expected": "missen"
+        },
+        {
+            "source": "zQv2EUm4gfU",
+            "line": "dan schrijf je: \"We hebben het gelezen.\"",
+            "word": "gelezen",
+            "expected": "lezen"
+        },
+        { "source": "zQv2EUm4gfU", "line": "ze ging naar haar werk.", "word": "werk", "expected": "werk" },
+        {
+            "source": "zQv2EUm4gfU",
+            "line": "Een boterham is één plakje van een groot",
+            "word": "plakje",
+            "expected": "plakje|plak"
+        },
+        { "source": "zQv2EUm4gfU", "line": "m van Maria, apostrof", "word": "apostrof", "expected": "apostrof" }
+    ]
+}

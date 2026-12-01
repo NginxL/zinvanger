@@ -1,0 +1,202 @@
+import { isRedirect, normalizeTerm } from '@project/common/term-dictionary/format';
+import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
+
+export interface TermRow extends TermEntry {
+    readonly dictionary: string;
+}
+
+/** The storage seam: Dexie in the app, a Map in tests and probes. */
+export interface TermSource {
+    /** The most words in one headword; phrases longer than this are not looked up. */
+    readonly maxTermWords?: number;
+    get(terms: readonly string[]): Promise<ReadonlyMap<string, readonly TermRow[]>>;
+}
+
+/** UTF-16 offsets into the cue. */
+export interface Span {
+    readonly start: number;
+    readonly end: number;
+}
+
+export interface Word extends Span {
+    readonly text: string;
+}
+
+export interface LookupRequest {
+    readonly cue: string;
+    /** The clicked word. Only `start` picks it; the cue supplies the phrases around it. */
+    readonly span: Span;
+    /** Titles in display order, already filtered to the track's language. */
+    readonly dictionaries: readonly string[];
+}
+
+export type DefinitionGloss = Exclude<TermGloss, TermRedirect>;
+
+export interface SenseGroup {
+    readonly headword: string;
+    /** The clicked form, when these senses come from following its deinflection gloss. */
+    readonly via?: string;
+    readonly dictionary: string;
+    readonly definitionTags: string;
+    readonly termTags: string;
+    readonly glosses: readonly DefinitionGloss[];
+}
+
+export interface Candidate {
+    readonly form: string;
+    readonly span: Span;
+    /** The form itself when it has definitions, otherwise its defined targets. Known marks the selected sense's headword instead. */
+    readonly lemmas: readonly string[];
+    readonly senses: readonly SenseGroup[];
+}
+
+export type LookupResult =
+    | { readonly kind: 'found'; readonly candidates: readonly Candidate[] }
+    | { readonly kind: 'miss'; readonly word: string };
+
+const WORD = /['’]?[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu;
+
+/** The one word splitter for clicks and annotations. A language that needs its own rules branches here. */
+export function splitWords(text: string): Word[] {
+    return [...text.matchAll(WORD)].map((m) => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
+}
+
+function containsText(content: unknown): boolean {
+    if (typeof content === 'string') return content.trim().length > 0;
+    if (Array.isArray(content)) return content.some(containsText);
+    return typeof content === 'object' && content !== null && 'content' in content && containsText(content.content);
+}
+
+const definitions = (row: TermRow) =>
+    row.glosses.filter((g): g is DefinitionGloss => {
+        if (typeof g === 'string') return containsText(g);
+        if (isRedirect(g) || g.type === 'image') return false;
+        return containsText(g.type === 'text' ? g.text : g.content);
+    });
+const hasDefinitions = (rows: readonly TermRow[]) => rows.some((row) => definitions(row).length > 0);
+
+interface Form {
+    readonly form: string;
+    readonly span: Span;
+}
+
+interface Phrase extends Form {
+    readonly words: number;
+    /** Index of the first word. */
+    readonly start: number;
+    /** 0 for the lowercased line-start form, 1 for the form as written. */
+    readonly exact: number;
+}
+
+// shortcut: phrases over 16 words are never offered (wty-nl-nl's longest headword has 14); raise it for a dictionary with longer ones.
+const MAX_PHRASE_WORDS = 16;
+
+export async function lookup(source: TermSource, { cue, span, dictionaries }: LookupRequest): Promise<LookupResult> {
+    const words = splitWords(cue);
+    const ci = words.findIndex((w) => span.start >= w.start && span.start < w.end);
+    if (ci < 0) return { kind: 'miss', word: cue.slice(span.start, span.end) };
+    const clicked = words[ci];
+    const lineStart = (i: number) => i === 0 || cue.slice(words[i - 1].end, words[i].start).includes('\n');
+
+    const word = normalizeTerm(clicked.text);
+    const lower = word.toLowerCase();
+    const wordForms: Form[] = [...new Set(lineStart(ci) ? [lower, word] : [word, lower])].map((form) => ({
+        form,
+        span: { start: clicked.start, end: clicked.end },
+    }));
+    // Contiguous runs covering the click. Punctuation between words breaks a run.
+    const phrases: Phrase[] = [];
+    const maxWords = Math.min(source.maxTermWords ?? MAX_PHRASE_WORDS, MAX_PHRASE_WORDS);
+    const joinsPrevious = (i: number) => cue.slice(words[i - 1].end, words[i].start).trim() === '';
+    for (let start = ci; start >= 0 && ci - start < maxWords; start--) {
+        if (start < ci && !joinsPrevious(start + 1)) break;
+        for (let end = Math.max(ci, start + 1); end < words.length && end - start < maxWords; end++) {
+            if (end > ci && !joinsPrevious(end)) break;
+            const parts = words.slice(start, end + 1).map((w) => normalizeTerm(w.text));
+            const phrase = { span: { start: words[start].start, end: words[end].end }, words: parts.length, start };
+            if (lineStart(start)) {
+                phrases.push({ ...phrase, form: [parts[0].toLowerCase(), ...parts.slice(1)].join(' '), exact: 0 });
+            }
+            phrases.push({ ...phrase, form: parts.join(' '), exact: 1 });
+        }
+    }
+
+    const order = new Map(dictionaries.map((title, i) => [title, i]));
+    const rowsByForm = new Map<string, TermRow[]>();
+    const read = async (terms: string[]) => {
+        for (const [term, rows] of await source.get(terms)) {
+            rowsByForm.set(
+                term,
+                rows.filter((row) => order.has(row.dictionary))
+            );
+        }
+    };
+    const queried = new Set([...wordForms, ...phrases].map((f) => f.form));
+    await read([...queried]);
+    const rowsOf = (term: string) => rowsByForm.get(term) ?? [];
+    const targets = new Set(
+        [...rowsByForm.values()].flatMap((rows) =>
+            rows.flatMap((row) => row.glosses.filter(isRedirect).map((g) => g[0]))
+        )
+    );
+    const unread = [...targets].filter((t) => !queried.has(t));
+    if (unread.length > 0) await read(unread);
+
+    const resolve = ({ form, span }: Form): Candidate => {
+        const senses: SenseGroup[] = [];
+        const redirects: string[] = [];
+        for (const row of rowsOf(form)) {
+            const glosses = definitions(row);
+            if (glosses.length > 0) senses.push(senseGroup(row, glosses));
+            for (const gloss of row.glosses) {
+                if (isRedirect(gloss) && gloss[0] !== form && !redirects.includes(gloss[0])) redirects.push(gloss[0]);
+            }
+        }
+        const ownLemma = senses.length > 0;
+        // One step only: a target that itself only redirects, or does not exist, is dropped.
+        const defined = redirects.filter((t) => hasDefinitions(rowsOf(t)));
+        for (const target of defined) {
+            for (const row of rowsOf(target)) {
+                const glosses = definitions(row);
+                if (glosses.length > 0) senses.push({ ...senseGroup(row, glosses), via: form });
+            }
+        }
+        senses.sort(
+            (a, b) =>
+                Number(a.via !== undefined) - Number(b.via !== undefined) ||
+                order.get(a.dictionary)! - order.get(b.dictionary)!
+        );
+        return { form, span, lemmas: ownLemma ? [form] : defined, senses };
+    };
+
+    const resolved = phrases.flatMap((phrase) => {
+        const candidate = resolve(phrase);
+        if (candidate.senses.length === 0) return [];
+        const own = hasDefinitions(rowsOf(phrase.form));
+        return [{ ...phrase, candidate, own, dictionary: order.get(candidate.senses[0].dictionary)! }];
+    });
+    // Both case forms of a span rank by the span's best dictionary, so the lowercased line-start form stays first.
+    const spanOf = (p: (typeof resolved)[number]) => `${p.own} ${p.span.start} ${p.span.end}`;
+    const best = new Map<string, number>();
+    for (const p of resolved) best.set(spanOf(p), Math.min(best.get(spanOf(p)) ?? Infinity, p.dictionary));
+    resolved.sort(
+        (a, b) =>
+            b.words - a.words || best.get(spanOf(a))! - best.get(spanOf(b))! || a.start - b.start || a.exact - b.exact
+    );
+    const seen = new Set<string>();
+    const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
+    const candidates = [
+        ...ranked.filter((p) => p.own).map((p) => p.candidate),
+        ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
+        ...ranked.filter((p) => !p.own).map((p) => p.candidate),
+    ];
+    return candidates.length > 0 ? { kind: 'found', candidates } : { kind: 'miss', word: clicked.text };
+}
+
+const senseGroup = (row: TermRow, glosses: readonly DefinitionGloss[]): SenseGroup => ({
+    headword: row.term,
+    dictionary: row.dictionary,
+    definitionTags: row.definitionTags,
+    termTags: row.termTags,
+    glosses,
+});

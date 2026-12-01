@@ -28,6 +28,7 @@ This fork is a personal hard fork of asbplayer. It is reshaped in small vertical
 |---|---|---|
 | S13 | [UI redesign](slices/S13-ui-redesign.md) (top priority) | In progress (U0–U2 complete; U3 implemented, manual acceptance pending; U4–U5 not started) |
 | S14 | [Known words and i+1 subtitles](slices/S14-known-words-and-i-plus-one.md) | In progress (code done, manual check pending) |
+| S15 | [Built-in subtitle dictionaries](slices/S15-built-in-subtitle-dictionaries.md) | In progress (S15.1) |
 | S03 | [Whisper subtitles](slices/S03-whisper-subtitles.md) (not the roadmap's S3) | Abandoned and removed (transcription happens outside zinvanger) |
 | S0 | Baseline and fork conventions | Specced |
 | S1 | Land NPO Start (branch `feat/npo-start-subtitles`) | Done |
