@@ -1,10 +1,11 @@
-import { inflateSync, strFromU8 } from 'fflate';
+import { Inflate, strFromU8 } from 'fflate';
 
 export interface ZipEntry {
     readonly name: string;
     readonly packed: Uint8Array;
     readonly originalSize: number;
     readonly method: number;
+    readonly crc: number;
 }
 
 const invalid = (reason: string): never => {
@@ -30,6 +31,7 @@ export function readZipDirectory(bytes: Uint8Array, wanted: (name: string) => bo
     let offset = u32(end + 16);
     let directorySize = u32(end + 12);
     if (end >= 20 && u32(end - 20) === 0x07064b50) {
+        if (u32(end - 16) !== 0 || u32(end - 4) > 1) invalid('multi-disk ZIP');
         const record = u64(end - 12);
         if (record + 56 > end - 20 || u32(record) !== 0x06064b50) invalid('invalid ZIP64 directory');
         count = u64(record + 32);
@@ -76,17 +78,60 @@ export function readZipDirectory(bytes: Uint8Array, wanted: (name: string) => bo
         if (local + 30 > start || u32(local) !== 0x04034b50) invalid(`${name}: invalid local header`);
         if (u16(record + 8) & 1 || u16(local + 6) & 1) invalid(`${name}: encrypted entry`);
         if (u16(local + 8) !== method) invalid(`${name}: inconsistent compression method`);
+        const localName = bytes.subarray(local + 30, local + 30 + u16(local + 26));
+        if (strFromU8(localName, true) !== name) invalid(`${name}: local header names another file`);
         const data = local + 30 + u16(local + 26) + u16(local + 28);
         if (data + size > start) invalid(`${name}: truncated entry data`);
-        entries.set(name, { name, packed: bytes.subarray(data, data + size), originalSize, method });
+        const crc = u32(record + 16);
+        entries.set(name, { name, packed: bytes.subarray(data, data + size), originalSize, method, crc });
     }
+    if (offset !== limit) invalid('central directory size does not match its entries');
     return entries;
 }
 
+// Slicing-by-4: table k holds the CRC of a byte followed by k zero bytes, so each step consumes four bytes.
+const CRC_TABLES = new Int32Array(1024);
+for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    CRC_TABLES[n] = c;
+}
+for (let n = 256; n < 1024; n++) CRC_TABLES[n] = CRC_TABLES[CRC_TABLES[n - 256] & 0xff] ^ (CRC_TABLES[n - 256] >>> 8);
+
+function crc32(data: Uint8Array) {
+    const t = CRC_TABLES;
+    let crc = -1;
+    let i = 0;
+    for (const end = data.length - 3; i < end; i += 4) {
+        crc ^= data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
+        crc = t[768 + (crc & 0xff)] ^ t[512 + ((crc >>> 8) & 0xff)] ^ t[256 + ((crc >>> 16) & 0xff)] ^ t[crc >>> 24];
+    }
+    for (; i < data.length; i++) crc = t[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+    return ~crc >>> 0;
+}
+
+const INFLATE_CHUNK = 2 ** 16;
+
+/** Stops as soon as the output passes the declared size, so a lying header cannot make it decode more. */
+function inflate({ name, packed, originalSize }: ZipEntry) {
+    const out = new Uint8Array(originalSize);
+    let length = 0;
+    const inflater = new Inflate((chunk) => {
+        if (length + chunk.length > originalSize) invalid(`${name}: inconsistent decompressed size`);
+        out.set(chunk, length);
+        length += chunk.length;
+    });
+    for (let i = 0; ; i += INFLATE_CHUNK) {
+        const final = i + INFLATE_CHUNK >= packed.length;
+        inflater.push(packed.subarray(i, i + INFLATE_CHUNK), final);
+        if (final) break;
+    }
+    if (length !== originalSize) invalid(`${name}: inconsistent decompressed size`);
+    return out;
+}
+
 export function unpack(entry: ZipEntry): Uint8Array {
-    if (entry.method === 0) return entry.packed;
-    // One byte of slack distinguishes an exact decode from output truncated at the declared limit.
-    const decoded = inflateSync(entry.packed, { out: new Uint8Array(entry.originalSize + 1) });
-    if (decoded.length !== entry.originalSize) invalid(`${entry.name}: inconsistent decompressed size`);
-    return decoded;
+    const data = entry.method === 0 ? entry.packed : inflate(entry);
+    if (crc32(data) !== entry.crc) invalid(`${entry.name}: CRC-32 does not match`);
+    return data;
 }

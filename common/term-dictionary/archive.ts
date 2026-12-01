@@ -5,7 +5,7 @@ import { parseIndex, parseTermBank, parseTermMetaBank } from '@project/common/te
 import type { DictionaryIndex, FrequencyEntry, TermEntry } from '@project/common/term-dictionary/format';
 
 export interface ArchiveLimits {
-    /** Largest declared unpacked size of one entry. fflate never inflates past the declared size. */
+    /** Largest declared unpacked size of one entry. Decoding stops once an entry passes its declared size. */
     readonly maxEntryBytes: number;
     /** Sum of the declared unpacked sizes of the entries the importer reads. */
     readonly maxTotalBytes: number;
