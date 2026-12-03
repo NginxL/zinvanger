@@ -1675,6 +1675,49 @@ describe('Binding playback mode integration', () => {
         }
     );
 
+    it.each([
+        { remembered: [], offered: ['nl', 'en'], picker: true, loaded: undefined },
+        { remembered: [], offered: [], picker: false, loaded: undefined },
+        { remembered: ['nl'], offered: ['nl', 'en'], picker: false, loaded: 'ep1 - nl.vtt' },
+        { remembered: ['nl'], offered: ['en'], picker: false, loaded: undefined },
+    ])(
+        'auto-load by default: remembered $remembered, offered $offered',
+        async ({ remembered, offered, picker, loaded }) => {
+            mockUseRealSyncController = true;
+            mockCanAutoSync = true;
+            await storage.set({ streamingLastLanguagesSynced: { [window.location.host]: remembered } });
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = jest.fn(
+                async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) }) as unknown as Response
+            );
+            const binding = new Binding(createVideo(), bindingOptions(true, false));
+            const loadSubtitles = jest.spyOn(binding, 'loadSubtitles').mockResolvedValue(undefined);
+            binding.bind();
+            await flushPlaybackTiming();
+            try {
+                const subtitles = offered.map((language) => ({
+                    id: language,
+                    language,
+                    label: language,
+                    url: `https://example.com/${language}.vtt`,
+                    extension: 'vtt',
+                }));
+                document.dispatchEvent(
+                    new CustomEvent('asbplayer-synced-data', { detail: { subtitles, basename: 'ep1', error: '' } })
+                );
+                await flushPlaybackTiming();
+                expect(binding.videoDataSyncController.pickerVisible).toBe(picker);
+                if (picker) {
+                    expect(pickerStates.at(-1)).toMatchObject({ openReason: VideoDataUiOpenReason.userRequested });
+                }
+                expect(loadSubtitles.mock.calls[0]?.[0][0]?.fileParts.map((f) => f.name)).toEqual(loaded && [loaded]);
+            } finally {
+                binding.unbind();
+                globalThis.fetch = originalFetch;
+            }
+        }
+    );
+
     it('does not revert subtitles when an older settings refresh completes last', async () => {
         const binding = new Binding(createVideo(), bindingOptions(false, false));
         binding.bind();

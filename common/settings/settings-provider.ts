@@ -236,7 +236,7 @@ export const defaultSettings: AsbplayerSettings = {
     streamingCleanScreenshot: true,
     streamingCropScreenshot: true,
     streamingSubsDragAndDrop: true,
-    streamingAutoSync: false,
+    streamingAutoSync: true,
     streamingAutoSyncPromptOnFailure: false,
     streamingLastLanguagesSynced: {},
     streamingCondensedPlaybackMinimumSkipIntervalMs: 1000,
