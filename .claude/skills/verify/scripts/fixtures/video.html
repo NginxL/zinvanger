@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="nl">
+    <head>
+        <meta charset="utf-8" />
+        <title>zinvanger verify fixture</title>
+        <style>
+            body {
+                margin: 0;
+                background: #111;
+            }
+            video {
+                width: 960px;
+                height: 540px;
+                display: block;
+                margin: 40px auto;
+                background: #000;
+            }
+        </style>
+    </head>
+    <body>
+        <video id="v" controls muted playsinline></video>
+        <script>
+            // Records a 12 s canvas clip so the page needs no binary fixture. window.fixtureReady resolves once the
+            // <video> has a playable source; window.fixtureWebm holds the clip as base64 for the web-app journey.
+            window.fixtureReady = (async () => {
+                const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+                const ctx = canvas.getContext('2d');
+                const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' });
+                const chunks = [];
+                recorder.ondataavailable = (e) => chunks.push(e.data);
+                const done = new Promise((r) => (recorder.onstop = r));
+                const started = performance.now();
+                recorder.start(250);
+                await new Promise((resolve) => {
+                    const draw = () => {
+                        const t = (performance.now() - started) / 1000;
+                        ctx.fillStyle = `hsl(${(t * 30) % 360} 60% 30%)`;
+                        ctx.fillRect(0, 0, 640, 360);
+                        ctx.fillStyle = '#fff';
+                        ctx.font = '48px sans-serif';
+                        ctx.fillText(`${t.toFixed(1)} s`, 40, 80);
+                        if (t < 12) requestAnimationFrame(draw);
+                        else resolve();
+                    };
+                    draw();
+                });
+                recorder.stop();
+                await done;
+                const blob = new Blob(chunks, { type: 'video/webm' });
+                const bytes = new Uint8Array(await blob.arrayBuffer());
+                let binary = '';
+                for (let i = 0; i < bytes.length; i += 0x8000)
+                    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+                window.fixtureWebm = btoa(binary);
+                const video = document.getElementById('v');
+                video.src = URL.createObjectURL(blob);
+                await new Promise((r) => video.addEventListener('loadeddata', r, { once: true }));
+                return true;
+            })();
+        </script>
+    </body>
+</html>
