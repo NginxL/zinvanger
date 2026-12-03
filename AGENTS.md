@@ -84,6 +84,15 @@ See commit `75bd81fb` for an example. A new site touches:
 - a favicon in `extension/public/page-favicons/`
 - `docs/docs/compatibility.md`
 
+## Rules and what enforces them
+
+When the operator corrects an agent, add the rule here and enforce it as high up as it goes (structure, then a check, then a script, prose last).
+
+| Rule                                                               | Enforced by                                                                             |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Mining, audio and image capture, and subtitle loading still work   | `.claude/skills/verify/scripts/pass.mjs` (every `journey-*.mjs`)                        |
+| Browsers, debug ports and servers an agent starts close themselves | `withBrave` and each journey's `finally` in `.claude/skills/verify/scripts/harness.mjs` |
+
 ## Contribution conventions (from CONTRIBUTING.md)
 
 - AI-assisted commits must carry a trailer such as `Assisted-by: Claude:claude-opus-5-5`.
