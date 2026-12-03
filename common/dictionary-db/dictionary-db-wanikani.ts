@@ -133,8 +133,6 @@ export async function buildWaniKaniCachePipeline(
                 return; // Since we set the buildId for all tracks regardless of enabled status, concurrent builds are prevented
             }
             activeTracks.push(key);
-            // A capability gap: WaniKani matching needs Yomitan's Japanese parsing, and a built-in track never calls it.
-            if (dt.dictionaryProvider === 'builtIn') continue;
             if (!dictionaryStatusCollectionEnabled(dt, { includeStates: false })) continue; // Keep cache but don't update it TODO: Clear tracks that have been disabled for a while from db?
             tracksWithStatus.add(track);
 
@@ -149,7 +147,9 @@ export async function buildWaniKaniCachePipeline(
                 dictionaryYomitanScanLength: dt.dictionaryYomitanScanLength,
                 dictionaryWaniKaniApiToken: dt.dictionaryWaniKaniApiToken.trim(),
             };
-            if (!currSettings.dictionaryWaniKaniApiToken) {
+            // A capability gap: WaniKani matching needs Yomitan's Japanese parsing, which a built-in track never calls,
+            // so its WaniKani statuses are cleared as if it had no token.
+            if (!currSettings.dictionaryWaniKaniApiToken || dt.dictionaryProvider === 'builtIn') {
                 tracksWithClearedData.add(track);
                 tracksClearedWithoutBuild.add(track);
                 tokenlessMetaUpdates.push({

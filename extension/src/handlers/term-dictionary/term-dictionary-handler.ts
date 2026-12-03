@@ -4,6 +4,8 @@ import type { TermDictionaryClient } from '@project/common/term-dictionary/clien
 
 // Far more than an episode's distinct words; bounds what one relayed request can make the background read.
 const maxAnalyzeWords = 20_000;
+// A subtitle word, with room to spare; bounds the text one request carries.
+const maxWordLength = 256;
 
 const isOffset = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
@@ -41,7 +43,7 @@ export default class TermDictionaryHandler {
                     typeof language !== 'string' ||
                     !Array.isArray(words) ||
                     words.length > maxAnalyzeWords ||
-                    !words.every((word) => typeof word === 'string')
+                    !words.every((word) => typeof word === 'string' && word.length <= maxWordLength)
                 ) {
                     sendResponse({ error: 'builtInUnavailable' });
                     return false;

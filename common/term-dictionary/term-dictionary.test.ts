@@ -495,6 +495,29 @@ describe('TermDictionary analyze', () => {
         expect(analyses.map((a) => a.frequency)).toEqual([7, 7, undefined]);
     });
 
+    it('ignores occurrence counts and reads frequencies of ’ spellings', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'ranks', frequencyMode: 'rank-based' }),
+                'term_bank_1.json': [row("z'n", ['zijn']), row('huis', ['woning'])],
+                'term_meta_bank_1.json': [["z'n", 'freq', 40]],
+            })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'counts', frequencyMode: 'occurrence-based' }),
+                'term_bank_1.json': [row('huis', ['woning'])],
+                'term_meta_bank_1.json': [['huis', 'freq', 1]],
+            })
+        );
+        const analyses = await dictionary.analyze(['z’n', 'huis'], {
+            language: 'nl',
+            dictionaries: ['ranks', 'counts'],
+        });
+        expect(analyses.map((a) => a.frequency)).toEqual([40, undefined]);
+    });
+
     it("analyzes through the profile's switches, and names what is missing", async () => {
         const client = localTermDictionaryClient(
             await importBoth(),

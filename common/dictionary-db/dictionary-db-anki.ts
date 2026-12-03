@@ -96,14 +96,17 @@ export async function buildAnkiCachePipeline(
 
     try {
         const trackStates: AnkiTrackStatesForDB = new Map();
-        const settingsToUpdate: { key: DictionaryMetaKey; settings: string }[] = [];
+        const settingsToUpdate: { key: DictionaryMetaKey; settings: string; dictionaries: string | null }[] = [];
         const tracksToClear: number[] = [];
         for (const [track, trackSettings] of settings.dictionaryTracks.entries()) {
             const key: DictionaryMetaKey = [profile, track];
             let prevSettings: string | null = null;
+            let prevDictionaries: string | null = null;
             const existingBuild = await db.transaction('rw', db.meta, async () => {
                 if (await _ensureBuildId(db, key, buildId, 'anki', { mode: 'claim', buildTs })) {
-                    prevSettings = (await db.meta.get(key))!.ankiMeta.settings;
+                    const { ankiMeta } = (await db.meta.get(key))!;
+                    prevSettings = ankiMeta.settings;
+                    prevDictionaries = ankiMeta.dictionaries ?? null;
                     return;
                 }
                 return db.meta.where('[profile+track]').equals(key).first();
@@ -134,7 +137,9 @@ export async function buildAnkiCachePipeline(
                 tracksToClear.push(track); // Explicitly clear tracks with no Anki fields
                 continue;
             }
-            const yomitan = wordAnalyzerFor(dt, termDictionaries, () => new Yomitan(dt));
+            const yomitan = wordAnalyzerFor(dt, termDictionaries, () => new Yomitan(dt), {
+                termDictionarySettings: settings.termDictionaries,
+            });
             try {
                 await yomitan.version();
             } catch (e) {
@@ -152,8 +157,18 @@ export async function buildAnkiCachePipeline(
             }
             trackStates.set(track, { dt, yomitan });
 
-            if (currSettingsStr === prevSettings) continue;
-            settingsToUpdate.push({ key, settings: currSettingsStr });
+            // Lemmas depend on which dictionaries are enabled, not their order.
+            const dictionaries =
+                dt.dictionaryProvider === 'builtIn'
+                    ? JSON.stringify(
+                          settings.termDictionaries
+                              .filter((d) => d.enabled)
+                              .map((d) => d.title)
+                              .sort()
+                      )
+                    : null;
+            if (currSettingsStr === prevSettings && dictionaries === prevDictionaries) continue;
+            settingsToUpdate.push({ key, settings: currSettingsStr, dictionaries });
             tracksToClear.push(track); // Clear track if settings have changed
         }
 
@@ -169,11 +184,12 @@ export async function buildAnkiCachePipeline(
                     const key: DictionaryMetaKey = [profile, track];
                     const trackMeta = await db.meta.get(key);
                     if (!trackMeta) continue;
-                    const settings = settingsToUpdate.find((update) => update.key[1] === track)?.settings;
+                    const update = settingsToUpdate.find((update) => update.key[1] === track);
                     await db.meta.update(key, {
                         ankiMeta: {
                             ...trackMeta.ankiMeta,
-                            settings: settings ?? trackMeta.ankiMeta.settings,
+                            settings: update?.settings ?? trackMeta.ankiMeta.settings,
+                            dictionaries: update ? update.dictionaries : trackMeta.ankiMeta.dictionaries,
                             builtSource: null, // The cleared cache holds no completed source until it is rebuilt
                         },
                     });

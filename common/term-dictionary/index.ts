@@ -1,4 +1,5 @@
 import { openArchive } from '@project/common/term-dictionary/archive';
+import { normalizeTerm } from '@project/common/term-dictionary/format';
 import { analyzeWords, lookup } from '@project/common/term-dictionary/lookup';
 import type { LookupRequest as MatchRequest, LookupResult, WordAnalysis } from '@project/common/term-dictionary/lookup';
 import {
@@ -89,11 +90,22 @@ export class TermDictionary {
         const analyses = await this.db.readReady(language, dictionaries, (ready) =>
             analyzeWords(termSource(ready), words, dictionaries)
         );
-        const ranked = (word: string, { lemmas }: WordAnalysis) => [word, word.toLowerCase(), ...lemmas];
+        const ranked = (word: string, { lemmas }: WordAnalysis) => {
+            const form = normalizeTerm(word);
+            return [form, form.toLowerCase(), ...lemmas];
+        };
         const terms = [...new Set(words.flatMap((word, i) => ranked(word, analyses[i])))];
+        // An occurrence count is not a rank: a count of 1 would show as the most frequent word.
+        const counts = new Set(
+            (await this.db.dictionaries.toArray())
+                .filter((d) => d.frequencyMode === 'occurrence-based')
+                .map((d) => d.title)
+        );
         const rank = new Map<string, number>();
-        for (const { term, value } of await this.frequencies(terms, selection)) {
-            if (value !== undefined) rank.set(term, Math.min(rank.get(term) ?? Infinity, value));
+        for (const { term, value, dictionary } of await this.frequencies(terms, selection)) {
+            if (value !== undefined && !counts.has(dictionary)) {
+                rank.set(term, Math.min(rank.get(term) ?? Infinity, value));
+            }
         }
         return analyses.map((analysis, i) => {
             const frequency = Math.min(...ranked(words[i], analysis).map((term) => rank.get(term) ?? Infinity));

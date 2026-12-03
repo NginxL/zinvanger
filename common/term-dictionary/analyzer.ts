@@ -1,4 +1,4 @@
-import type { DictionaryTrack } from '@project/common/settings';
+import type { AsbplayerSettings, DictionaryTrack } from '@project/common/settings';
 import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { splitWords } from '@project/common/term-dictionary/lookup';
 import type { WordAnalysis } from '@project/common/term-dictionary/lookup';
@@ -40,7 +40,9 @@ export class BuiltInAnalyzer implements WordAnalyzer {
         private readonly client: TermDictionaryClient | undefined,
         private readonly language: string,
         /** As Yomitan's: a word no dictionary defines is its own lemma, so it can still be collected. */
-        private readonly lemmaTokenFallback = false
+        private readonly lemmaTokenFallback = false,
+        /** The profile's dictionary switches, when not the active profile's. */
+        private readonly termDictionaries?: AsbplayerSettings['termDictionaries']
     ) {}
 
     /** Rejects when the track has no usable dictionaries. */
@@ -112,7 +114,7 @@ export class BuiltInAnalyzer implements WordAnalyzer {
 
     private analyze(words: readonly string[]) {
         if (!this.client) return Promise.reject(new Error('builtInUnavailable'));
-        return this.client.analyze({ words, language: this.language });
+        return this.client.analyze({ words, language: this.language, termDictionaries: this.termDictionaries });
     }
 }
 
@@ -134,8 +136,16 @@ export const wordAnalyzerFor = (
     dt: DictionaryTrack,
     termDictionaries: TermDictionaryClient | undefined,
     yomitan: () => Yomitan,
-    options?: { lemmaTokenFallback: boolean }
+    options?: {
+        lemmaTokenFallback?: boolean;
+        termDictionarySettings?: AsbplayerSettings['termDictionaries'];
+    }
 ): WordAnalyzer =>
     dt.dictionaryProvider === 'builtIn'
-        ? new BuiltInAnalyzer(termDictionaries, dt.dictionaryLanguage, options?.lemmaTokenFallback)
+        ? new BuiltInAnalyzer(
+              termDictionaries,
+              dt.dictionaryLanguage,
+              options?.lemmaTokenFallback,
+              options?.termDictionarySettings
+          )
         : yomitan();

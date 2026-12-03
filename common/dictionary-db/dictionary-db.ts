@@ -50,6 +50,8 @@ export interface AnkiMeta {
     settings: string | null;
     /** The vocabulary source (`ankiVocabularySource`) of the last build that completed since a clear. */
     builtSource?: string | null;
+    /** For a built-in track, the enabled dictionaries the cached lemmas came from. */
+    dictionaries?: string | null;
 }
 
 export interface WaniKaniDataUpdatedAt {

@@ -85,6 +85,7 @@ describe('TermDictionaryHandler', () => {
         expect(analyze).toHaveBeenCalledWith({ words: ['ging', 'xyz'], language: 'nl' });
         await expect(send(handler, { ...request, words: 'ging' })).rejects.toThrow('builtInUnavailable');
         await expect(send(handler, { ...request, words: [1] })).rejects.toThrow('builtInUnavailable');
+        await expect(send(handler, { ...request, words: ['a'.repeat(257)] })).rejects.toThrow('builtInUnavailable');
         await expect(send(handler, { ...request, words: Array(20_001).fill('a') })).rejects.toThrow(
             'builtInUnavailable'
         );

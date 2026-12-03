@@ -1,4 +1,4 @@
-import type { SettingsProvider } from '@project/common/settings';
+import type { AsbplayerSettings, SettingsProvider } from '@project/common/settings';
 // No runtime import of the store: content scripts use this module and must not bundle Dexie.
 import type { LookupResult, Span, TermDictionary, WordAnalysis } from '@project/common/term-dictionary';
 import { selectDictionaries } from '@project/common/term-dictionary/selection';
@@ -15,6 +15,8 @@ export interface BuiltInLookupRequest {
 export interface BuiltInAnalyzeRequest {
     readonly words: readonly string[];
     readonly language: string;
+    /** The profile's dictionary switches, when not the active profile's. Only the store owner's client reads it. */
+    readonly termDictionaries?: AsbplayerSettings['termDictionaries'];
 }
 
 /** Imported dictionaries as one environment reaches them: its own store, or the extension's through messages. */
@@ -48,17 +50,23 @@ export const localTermDictionaryClient = (
         const selection = await selectionFor(store, settings, language);
         return store.lookup({ cue, span, ...selection }).catch(unavailable);
     },
-    async analyze({ words, language }) {
-        const selection = await selectionFor(store, settings, language);
+    async analyze({ words, language, termDictionaries }) {
+        const selection = await selectionFor(store, settings, language, termDictionaries);
         return store.analyze(words, selection).catch(unavailable);
     },
 });
 
-async function selectionFor(store: TermDictionary, settings: Pick<SettingsProvider, 'getSingle'>, language: string) {
+async function selectionFor(
+    store: TermDictionary,
+    settings: Pick<SettingsProvider, 'getSingle'>,
+    language: string,
+    termDictionaries?: AsbplayerSettings['termDictionaries']
+) {
     if (!language) throw new Error('noBuiltInLanguage');
-    const [enabled, entries] = await Promise.all([settings.getSingle('termDictionaries'), store.list()]).catch(
-        unavailable
-    );
+    const [enabled, entries] = await Promise.all([
+        termDictionaries ?? settings.getSingle('termDictionaries'),
+        store.list(),
+    ]).catch(unavailable);
     const selection = selectDictionaries(enabled, entries, language);
     if (selection.dictionaries.length === 0) throw new Error('noBuiltInDictionary');
     return selection;

@@ -1854,6 +1854,7 @@ function PlayerComponent(
                         />
                     )}
                     <SubtitlePlayer
+                        termDictionaries={termDictionaries}
                         onSettingsChanged={onSettingsChanged}
                         ref={subtitlePlayerRef}
                         subtitles={subtitles}
