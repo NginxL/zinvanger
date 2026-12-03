@@ -428,7 +428,8 @@ export default class VideoDataSyncController {
                 }
             }
         }
-        if (matches === this.lastLanguagesSynced.length) {
+        // No remembered choice is not a match: it would load three empty tracks.
+        if (this.lastLanguagesSynced.length > 0 && matches === this.lastLanguagesSynced.length) {
             tracks.completeMatch = true;
         }
 
@@ -533,9 +534,11 @@ export default class VideoDataSyncController {
         }
 
         const subs = this._matchLastSyncedWithAvailableTracks();
+        // With nothing remembered yet, ask so a remembered pick can load the next videos on its own.
+        const firstChoice = this.lastLanguagesSynced.length === 0 && this._syncedData.subtitles.length > 0;
         const shouldPrompt = subs.completeMatch
             ? false
-            : await this._settings.getSingle('streamingAutoSyncPromptOnFailure');
+            : firstChoice || (await this._settings.getSingle('streamingAutoSyncPromptOnFailure'));
         asbTrace('subtitle/sync', 'Evaluated automatic subtitle selection', {
             availableTrackCount: this._syncedData.subtitles.length,
             rememberedLanguageCount: this.lastLanguagesSynced.length,
@@ -548,7 +551,11 @@ export default class VideoDataSyncController {
             const autoSelectedTracks: VideoDataSubtitleTrack[] = subs.autoSelectedTracks;
             await this._syncData(autoSelectedTracks);
         } else if (shouldPrompt) {
-            await this.show({ reason: VideoDataUiOpenReason.failedToAutoLoadPreferredTrack });
+            await this.show({
+                reason: firstChoice
+                    ? VideoDataUiOpenReason.userRequested
+                    : VideoDataUiOpenReason.failedToAutoLoadPreferredTrack,
+            });
         }
 
         return true;
