@@ -52,6 +52,8 @@ node .claude/skills/verify/scripts/journey-extension-drop-subtitles.mjs [--repo 
 node .claude/skills/verify/scripts/journey-extension-mine.mjs           [--repo <checkout>] [--ext <build dir>] [--headed]
 ```
 
+`scripts/pass.mjs [--repo] [--ext]` runs doctor and then every `journey-*.mjs` against one build, and prints a Markdown table of results and evidence dirs for the PR. It exits 1 if any fail. A new journey joins the pass by being named `journey-*.mjs`.
+
 The second shows the capture, fake-Anki and Anki-dialog helpers together. To write a new journey, copy the closest one and reuse `scripts/harness.mjs`:
 
 - `launchWithExtension(extDir, profile, { capture })`: persistent Chromium context with only this extension. `capture: true` makes audio and image capture work (see Media capture).
