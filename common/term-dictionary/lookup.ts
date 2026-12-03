@@ -50,8 +50,18 @@ export interface Candidate {
     readonly senses: readonly SenseGroup[];
 }
 
+export interface SenseSelection {
+    readonly candidate: number;
+    readonly sense: number;
+}
+
 export type LookupResult =
-    | { readonly kind: 'found'; readonly candidates: readonly Candidate[] }
+    | {
+          readonly kind: 'found';
+          readonly candidates: readonly Candidate[];
+          /** One match per dictionary, in the learner's dictionary order. */
+          readonly bestMatches?: readonly SenseSelection[];
+      }
     | { readonly kind: 'miss'; readonly word: string };
 
 const WORD = /['’]?[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu;
@@ -190,7 +200,32 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
         ...ranked.filter((p) => !p.own).map((p) => p.candidate),
     ];
-    return candidates.length > 0 ? { kind: 'found', candidates } : { kind: 'miss', word: clicked.text };
+    if (candidates.length === 0) return { kind: 'miss', word: clicked.text };
+
+    // Compare phrases within one dictionary by length and position, independent of other dictionaries' matches.
+    const phraseOrder = new Map(
+        ranked
+            .slice()
+            .sort((a, b) => b.words - a.words || a.start - b.start || a.exact - b.exact)
+            .map(({ form }, index) => [form, index])
+    );
+    const bestByDictionary = new Map<string, { tier: number; position: number; selection: SenseSelection }>();
+    candidates.forEach(({ form, senses }, candidate) => {
+        const position = phraseOrder.get(form) ?? Infinity;
+        senses.forEach(({ dictionary, via }, sense) => {
+            // A phrase can have a direct entry in one dictionary and only a redirect in another.
+            const tier = position === Infinity ? 1 : via === undefined ? 0 : 2;
+            const previous = bestByDictionary.get(dictionary);
+            if (!previous || tier < previous.tier || (tier === previous.tier && position < previous.position)) {
+                bestByDictionary.set(dictionary, { tier, position, selection: { candidate, sense } });
+            }
+        });
+    });
+    const bestMatches = dictionaries.flatMap((dictionary) => {
+        const entry = bestByDictionary.get(dictionary);
+        return entry ? [entry.selection] : [];
+    });
+    return { kind: 'found', candidates, bestMatches };
 }
 
 const senseGroup = (row: TermRow, glosses: readonly DefinitionGloss[]): SenseGroup => ({

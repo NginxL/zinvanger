@@ -6,17 +6,21 @@ sidebar_position: 12
 
 ## Word lookup on the video
 
-On desktop, click a word in the first subtitle track. Playback pauses, the word is highlighted, and a card opens above the line with its dictionary meaning from [Yomitan](annotation.md) (no model tokens).
+On desktop, click a word in the first subtitle track. Playback pauses, the word is highlighted, and a card opens above the line with its dictionary meaning from the word lookup provider configured for that track (no model tokens).
 
-This also works for local video in the web app's own player, with or without the extension. There, the web app asks Yomitan for the meaning itself and mines the card the same way as its other mining shortcuts.
+This also works for local video in the web app's own player, with or without the extension. The web app uses the chosen provider and mines the card the same way as its other mining shortcuts.
 
-**Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. The clicked word goes to the Anki card's word field, and its meaning, once shown, to the definition field.
+**Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. The clicked word goes to the Anki card's word field, and the included meanings to the definition field.
 
 The dictionary links an inflected form to its base form, so the card shows the base form's meaning: _hadden_ shows the meaning of _hebben_ (to have).
 
 Close the card with **×** or Escape. Resuming or seeking closes it too.
 
-Word meanings need a [Yomitan URL](annotation.md) on subtitle track 1 and a Dutch dictionary in Yomitan, such as a Dutch Wiktionary dictionary from [wiktionary-to-yomitan](https://yomidevs.github.io/wiktionary-to-yomitan/download/). Yomitan has no Dutch deinflection, so an inflected form is found only when the dictionary lists it. Without Yomitan, the card shows an error with **Retry**, and **Mine** keeps working.
+For built-in word lookup, open **Word lookup** in settings, choose **Built-in**, and set the subtitle language. Import one or more Yomitan dictionary ZIPs in the same section. If you select several ZIPs, the app imports them one at a time.
+
+The card shows the best match from each dictionary first. Choose **All meanings** to see other matches. Use **Add** or **Remove** to pick meanings for an Anki card, and **Show selected** to review them before mining. Mining several meanings labels each one with its dictionary. The card highlights the selected meaning and shows its dictionary below the word. The word, **Known**, and **Mine** stay visible while you scroll through the meanings.
+
+When using Yomitan as the provider, word meanings need a [Yomitan URL](annotation.md) on subtitle track 1 and a Dutch dictionary in Yomitan, such as a Dutch Wiktionary dictionary from [wiktionary-to-yomitan](https://yomidevs.github.io/wiktionary-to-yomitan/download/). Yomitan has no Dutch deinflection, so an inflected form is found only when the dictionary lists it. Without Yomitan, the card shows an error with **Retry**, and **Mine** keeps working.
 
 ## Translate sentences in the Anki dialog {#sentence-translation}
 

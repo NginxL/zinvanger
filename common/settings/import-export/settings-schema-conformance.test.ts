@@ -21,6 +21,7 @@ const populatedSettings: AsbplayerSettings = {
     customAnkiFieldSettings: { MyCustomField: { order: 99, display: true } },
     tags: ['mining'],
     streamingLastLanguagesSynced: { 'www.example.com': ['ja'] },
+    termDictionaries: [{ title: 'wty-nl-nl', enabled: true }],
     dictionaryTracks: defaultSettings.dictionaryTracks.map((track) => ({
         ...track,
         dictionaryAnkiDecks: ['Default'],

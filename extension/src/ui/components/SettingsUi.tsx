@@ -14,7 +14,7 @@ const inTutorial = searchParams.get('tutorial') === 'true';
 const globalStateProvider = new ExtensionGlobalStateProvider();
 
 const SettingsUi = () => {
-    const { dictionaryProvider, settings, onSettingsChanged, profileContext } = useSettings();
+    const { dictionaryProvider, termDictionaries, settings, onSettingsChanged, profileContext } = useSettings();
     const theme = useMemo(() => settings && createTheme(settings.themeType), [settings]);
     const { handleAnnotationTutorialSeen, inAnnotationTutorial } = useAnnotationTutorial({ globalStateProvider });
 
@@ -28,6 +28,7 @@ const SettingsUi = () => {
                 <CssBaseline />
                 <SettingsPage
                     dictionaryProvider={dictionaryProvider}
+                    termDictionaries={termDictionaries}
                     logProvider={extensionLogProvider}
                     settings={settings}
                     onSettingsChanged={onSettingsChanged}

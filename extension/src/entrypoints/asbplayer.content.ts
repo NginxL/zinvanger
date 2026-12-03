@@ -31,6 +31,8 @@ import type {
     DictionaryUpdateRecordsMessage,
     DictionaryDeleteRecordsMessage,
     DictionaryGetRecordsMessage,
+    Message,
+    TermDictionaryCommand,
 } from '@project/common';
 import { ExtensionDictionaryStorage } from '@/services/extension-dictionary-storage';
 import { ExtensionSettingsStorage } from '@/services/extension-settings-storage';
@@ -346,6 +348,18 @@ export default defineContentScript({
                             const response = await browser.runtime.sendMessage(command).catch(() => undefined);
                             sendMessageToPlayer({
                                 response: typeof response === 'string' ? response : undefined,
+                                messageId: command.message.messageId,
+                            });
+                            break;
+                        }
+                        case 'term-dictionary-list':
+                        case 'term-dictionary-lookup': {
+                            const relayed: TermDictionaryCommand<Message> = {
+                                sender: 'asbplayer-term-dictionary',
+                                message: command.message,
+                            };
+                            sendMessageToPlayer({
+                                response: await browser.runtime.sendMessage(relayed).catch(() => undefined),
                                 messageId: command.message.messageId,
                             });
                             break;

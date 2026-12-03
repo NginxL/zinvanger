@@ -93,3 +93,8 @@ export interface MobileOverlayCommand<T extends Message> extends Command<T> {
 export interface DictionaryDBCommand<T extends Message> extends Command<T> {
     readonly sender: 'asbplayer-dictionary';
 }
+
+/** Requests to the extension's imported dictionaries, from content scripts and the relayed web app. */
+export interface TermDictionaryCommand<T extends Message> extends Command<T> {
+    readonly sender: 'asbplayer-term-dictionary';
+}

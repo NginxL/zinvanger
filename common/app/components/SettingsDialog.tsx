@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography';
 import IconButton from '@mui/material/IconButton';
 import CloseIcon from '@mui/icons-material/Close';
 import type { Theme } from '@mui/material/styles';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { DictionaryProvider } from '@project/common/dictionary-db';
 import type { LogProvider } from '@project/common/util/log';
 import { useAnnotationTutorial } from '@project/common/hooks/use-annotation-tutorial';
@@ -51,6 +52,7 @@ interface Props {
     supportsDictionaryPlayback: boolean;
     open: boolean;
     dictionaryProvider: DictionaryProvider;
+    termDictionaries?: TermDictionaryClient;
     logProvider: LogProvider;
     settings: AsbplayerSettings;
     scrollToId?: string;
@@ -69,6 +71,7 @@ export default function SettingsDialog({
     supportsDictionaryPlayback,
     open,
     dictionaryProvider,
+    termDictionaries,
     logProvider,
     settings,
     scrollToId,
@@ -144,6 +147,7 @@ export default function SettingsDialog({
                     onOpenChromeExtensionShortcuts={extension.openShortcuts}
                     onSettingsChanged={onSettingsChanged}
                     dictionaryProvider={dictionaryProvider}
+                    termDictionaries={termDictionaries}
                     logProvider={logProvider}
                     settings={settings}
                     profiles={profilesContext.profiles}

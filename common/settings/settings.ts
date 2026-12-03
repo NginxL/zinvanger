@@ -10,7 +10,7 @@ import { arrayEquals } from '@project/common/util/array-equals';
 import { compareField, fieldsEqual } from '@project/common/util';
 import type { FieldComparators } from '@project/common/util';
 import type { Recipe } from '@project/common/settings/settings-recipes';
-import type { DictionarySettings } from '@project/common/settings/settings-dictionary';
+import type { DictionarySettings, TermDictionarySettings } from '@project/common/settings/settings-dictionary';
 
 export const activeProfileKey = 'activeSettingsProfile';
 export const profilesKey = 'settingsProfiles';
@@ -656,6 +656,7 @@ export interface AsbplayerSettings
         AnkiSettings,
         SubtitleSettings,
         DictionarySettings,
+        TermDictionarySettings,
         StreamingVideoSettings,
         WebSocketClientSettings {
     readonly subtitlePreview: string;

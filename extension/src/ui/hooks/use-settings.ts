@@ -7,6 +7,7 @@ import { useSettingsProfileContext } from '@project/common/hooks/use-settings-pr
 import { DictionaryProvider } from '@project/common/dictionary-db';
 import { ExtensionDictionaryStorage } from '@/services/extension-dictionary-storage';
 import { notifySettingsUpdated, useSettingsUpdates } from '@project/extension/src/ui/hooks/use-settings-updates';
+import { extensionTermDictionaries } from '@/services/term-dictionaries';
 
 export const useSettings = () => {
     const dictionaryProvider = useMemo<DictionaryProvider>(
@@ -14,6 +15,7 @@ export const useSettings = () => {
         []
     );
     const settingsProvider = useMemo<SettingsProvider>(() => new SettingsProvider(new ExtensionSettingsStorage()), []);
+    const termDictionaries = useMemo(() => extensionTermDictionaries(settingsProvider), [settingsProvider]);
     const [settings, setSettings] = useState<AsbplayerSettings>();
     const refreshSettings = useCallback(
         () =>
@@ -51,5 +53,5 @@ export const useSettings = () => {
         onProfileChanged: handleProfileChanged,
     });
 
-    return { dictionaryProvider, settings, onSettingsChanged, profileContext };
+    return { dictionaryProvider, termDictionaries, settings, onSettingsChanged, profileContext };
 };

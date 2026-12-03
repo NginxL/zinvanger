@@ -24,6 +24,7 @@ import type { Theme } from '@mui/material/styles';
 import { settingsPageConfigs } from '@/services/pages';
 import { openExtensionShortcuts } from '@/services/extension-shortcuts';
 import type { DictionaryProvider } from '@project/common/dictionary-db';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import type { LogProvider } from '@project/common/util/log';
 import { useLocationHash } from '@project/common/hooks/use-location-hash';
 import TranslationApiKeySettings from '@/ui/components/TranslationApiKeySettings';
@@ -45,6 +46,7 @@ const useStyles = makeStyles<Theme>((theme) => ({
 
 interface Props {
     dictionaryProvider: DictionaryProvider;
+    termDictionaries?: TermDictionaryClient;
     logProvider: LogProvider;
     settings: AsbplayerSettings;
     onSettingsChanged: (settings: Partial<AsbplayerSettings>) => void;
@@ -67,6 +69,7 @@ const extensionTestCard: () => Promise<CardModel> = () => {
 
 const SettingsPage = ({
     dictionaryProvider,
+    termDictionaries,
     logProvider,
     settings,
     inTutorial,
@@ -145,6 +148,7 @@ const SettingsPage = ({
                         onOpenChromeExtensionShortcuts={openExtensionShortcuts}
                         onSettingsChanged={onSettingsChanged}
                         dictionaryProvider={dictionaryProvider}
+                        termDictionaries={termDictionaries}
                         logProvider={logProvider}
                         settings={settings}
                         profiles={profileContext.profiles}

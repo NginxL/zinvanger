@@ -2,6 +2,10 @@ import type { IndexedSubtitleModel, SubtitleModel } from '@project/common';
 import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
 import { HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
+import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
+import type { AsbplayerSettings } from '@project/common/settings';
+import { splitWords } from '@project/common/term-dictionary/lookup';
+import { nodesToHtml, senseHtml } from '@project/common/term-dictionary/render';
 
 export interface LivingSubtitleTarget {
     readonly video: string;
@@ -15,12 +19,9 @@ export interface LivingSubtitleWord {
     readonly text: string;
 }
 
+/** The engine's splitter, so a click hits the same word the dictionary looks up (`'s`, `'n` keep their apostrophe). */
 export const livingSubtitleWords = (text: string): LivingSubtitleWord[] =>
-    [...text.matchAll(/[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu)].map((match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
-        text: match[0].normalize('NFC'),
-    }));
+    splitWords(text).map((word) => ({ ...word, text: word.text.normalize('NFC') }));
 
 export const livingSubtitleCueWords = (text: string) => livingSubtitleWords(removeSubtitleHtml(text));
 
@@ -34,20 +35,79 @@ export const livingSubtitleActionable = (cue: IndexedSubtitleModel) =>
 
 export type LivingSubtitleResult =
     | { status: 'idle' | 'pending' }
-    /** `lemma`: the dictionary form the meaning belongs to, when it differs from the word. */
-    | { status: 'success'; text: string; lemma?: string }
+    | { status: 'success'; text: string }
     | { status: 'error'; message: string };
 
-export interface LivingSubtitleDefinition {
-    readonly text: string;
-    readonly lemma?: string;
-    /** Every dictionary form of the word, as the status resolver looks it up. */
-    readonly lemmas?: readonly string[];
-}
+export type { SenseSelection } from '@project/common/term-dictionary';
+
+export type LivingSubtitleSenseAction = SenseSelection & { readonly type: 'select-sense' | 'toggle-sense' };
+
+type SuccessfulDefinition = {
+    status: 'success';
+    lookup: LookupResult;
+    selected: SenseSelection;
+    /** Until Add or Remove is used, mining follows the active meaning. */
+    included?: readonly SenseSelection[];
+};
 
 export type LivingSubtitleDefinitionResult =
     | Exclude<LivingSubtitleResult, { status: 'success' }>
-    | ({ status: 'success' } & LivingSubtitleDefinition);
+    | SuccessfulDefinition;
+
+export const includedSenses = ({ included, selected }: SuccessfulDefinition): readonly SenseSelection[] =>
+    included ?? [selected];
+
+/** A word-card lookup: the HTML-stripped cue and the clicked word's UTF-16 span in it. */
+export interface WordLookupRequest {
+    readonly cue: string;
+    readonly span: Span;
+    readonly retry: boolean;
+}
+
+/** A miss is a result; rejects with a `livingSubtitle.error` key. */
+export type WordLookup = (request: WordLookupRequest) => Promise<LookupResult>;
+
+/** What a word-card lookup reads besides the click (track 1's provider and language, the dictionary list). */
+export const wordLookupSourceOf = ({
+    dictionaryTracks,
+    termDictionaries,
+}: Pick<AsbplayerSettings, 'dictionaryTracks' | 'termDictionaries'>) =>
+    JSON.stringify([
+        dictionaryTracks[0]?.dictionaryProvider,
+        dictionaryTracks[0]?.dictionaryLanguage,
+        termDictionaries,
+    ]);
+
+export const sameSense = (a: SenseSelection, b: SenseSelection) => a.candidate === b.candidate && a.sense === b.sense;
+
+/** The selected meaning and the candidate it belongs to, when the lookup found one. */
+export const selectedSense = (
+    definition: LivingSubtitleDefinitionResult
+): { candidate: Candidate; sense: SenseGroup } | undefined => {
+    if (definition.status !== 'success' || definition.lookup.kind !== 'found') return undefined;
+    const candidate = definition.lookup.candidates[definition.selected.candidate];
+    return { candidate, sense: candidate.senses[definition.selected.sense] };
+};
+
+/** The forms Known stores: the selected meaning's headword when it came through a deinflection, else the candidate's. */
+export const knownLemmas = (definition: LivingSubtitleDefinitionResult): readonly string[] => {
+    const selected = selectedSense(definition);
+    if (!selected) return [];
+    return selected.sense.via === undefined ? selected.candidate.lemmas : [selected.sense.headword];
+};
+
+/** The included meanings as Anki field HTML, built from allowed elements and escaped dictionary names. */
+export const minedDefinition = (definition: LivingSubtitleDefinitionResult): string | undefined => {
+    if (definition.status !== 'success' || definition.lookup.kind !== 'found') return undefined;
+    const { candidates } = definition.lookup;
+    const meanings = includedSenses(definition).map(({ candidate, sense }) => candidates[candidate].senses[sense]);
+    if (meanings.length === 1) return senseHtml(meanings[0]) || undefined;
+    return (
+        meanings
+            .map((sense) => `<div><b>${nodesToHtml([sense.dictionary])}</b><br>${senseHtml(sense)}</div>`)
+            .join('') || undefined
+    );
+};
 
 export interface LivingSubtitleState {
     target?: LivingSubtitleTarget;
@@ -62,16 +122,30 @@ export interface LivingSubtitleState {
 
 const actionTimeoutMs = 10_000;
 
-/** A word's meaning from Yomitan, with no model tokens; rejects with a `livingSubtitle.error` key. */
-export const defineWithYomitan = async (yomitan: Yomitan, word: string): Promise<LivingSubtitleDefinition> => {
+/** The Yomitan provider: one candidate holding Yomitan's gloss of the clicked word. */
+export const lookUpWithYomitan = async (
+    yomitan: Yomitan,
+    { cue, span }: Pick<WordLookupRequest, 'cue' | 'span'>
+): Promise<LookupResult> => {
+    const word = cue.slice(span.start, span.end).normalize('NFC');
+    let text: string;
+    let lemmas: readonly string[];
     try {
-        const text = (await yomitan.gloss(word)) ?? '';
+        text = (await yomitan.gloss(word)) ?? '';
         // Read from the same Yomitan response as the gloss, so normally no second request.
-        const lemmas = (await yomitan.lemmatize(word)) ?? [];
-        return { text, lemma: distinctLemma(word, lemmas[0]), lemmas };
+        lemmas = (await yomitan.lemmatize(word)) ?? [];
     } catch {
         throw new Error('dictionaryUnavailable');
     }
+    if (!text) return { kind: 'miss', word };
+    const sense = {
+        headword: lemmas[0] ?? word,
+        dictionary: 'Yomitan',
+        definitionTags: '',
+        termTags: '',
+        glosses: [text],
+    };
+    return { kind: 'found', candidates: [{ form: word, span, lemmas, senses: [sense] }] };
 };
 
 /** The web app reports the result of a submitted card through its own dialog or alerts. */
@@ -79,8 +153,7 @@ export type LivingSubtitleMineOutcome = 'saved' | 'dialog' | 'submitted';
 
 interface Actions {
     pause(): void;
-    /** The word's meaning; rejects with a `livingSubtitle.error` key. */
-    define(word: string, retry: boolean): Promise<LivingSubtitleDefinition>;
+    lookup: WordLookup;
     /** Resolves when a card is saved or handed off to the UI responsible for reporting the result. */
     mine(state: Readonly<LivingSubtitleState>): Promise<LivingSubtitleMineOutcome>;
     /** Saves the word as known for the profile active at the call; rejects unless the save is confirmed. */
@@ -188,22 +261,53 @@ export default class LivingSubtitleController {
         const generation = this.generation;
         this.state.definition = { status: 'pending' };
         this.emit();
-        const result = await this.define(word.text, retry);
+        const span = { start: word.start, end: word.end };
+        const result = await this.lookup({ cue: removeSubtitleHtml(target.cue.text), span, retry });
         if (generation !== this.generation || request !== this.definitionRequest) return;
         this.state.definition = result;
         this.emit();
     }
 
-    private async define(word: string, retry: boolean): Promise<LivingSubtitleDefinitionResult> {
+    applySenseAction(action: LivingSubtitleSenseAction) {
+        if (action.type === 'select-sense') this.selectSense(action.candidate, action.sense);
+        else this.toggleIncludedSense(action.candidate, action.sense);
+    }
+
+    /** Picks the active meaning for Known and for mining before Add or Remove is used. */
+    selectSense(candidate: number, sense: number) {
+        const { definition } = this.state;
+        if (definition.status !== 'success' || definition.lookup.kind !== 'found') return;
+        if (definition.lookup.candidates[candidate]?.senses[sense] === undefined) return;
+        this.state.definition = { ...definition, selected: { candidate, sense } };
+        this.emit();
+    }
+
+    toggleIncludedSense(candidate: number, sense: number) {
+        const { definition } = this.state;
+        if (definition.status !== 'success' || definition.lookup.kind !== 'found') return;
+        if (definition.lookup.candidates[candidate]?.senses[sense] === undefined) return;
+        const selection = { candidate, sense };
+        const included = includedSenses(definition);
+        this.state.definition = {
+            ...definition,
+            included: included.some((item) => sameSense(item, selection))
+                ? included.filter((item) => !sameSense(item, selection))
+                : [...included, selection],
+        };
+        this.emit();
+    }
+
+    private async lookup(request: WordLookupRequest): Promise<LivingSubtitleDefinitionResult> {
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
-            const definition = await Promise.race([
-                this.actions.define(word, retry),
+            const lookup = await Promise.race([
+                this.actions.lookup(request),
                 new Promise<never>((_, reject) => {
                     timeout = setTimeout(() => reject(new Error('dictionaryUnavailable')), actionTimeoutMs);
                 }),
             ]);
-            return { status: 'success', ...definition };
+            const selected = (lookup.kind === 'found' && lookup.bestMatches?.[0]) || { candidate: 0, sense: 0 };
+            return { status: 'success', lookup, selected };
         } catch (error) {
             return { status: 'error', message: error instanceof Error ? error.message : String(error) };
         } finally {
@@ -212,7 +316,15 @@ export default class LivingSubtitleController {
     }
 
     async mine() {
-        if (this.disposed || !this.state.word || this.state.mining.status === 'pending') return;
+        const { definition } = this.state;
+        if (
+            this.disposed ||
+            !this.state.word ||
+            this.state.mining.status === 'pending' ||
+            (definition.status === 'success' && definition.included?.length === 0)
+        ) {
+            return;
+        }
         this.capture(); // hold the sentence, so the next cue cannot replace it while the card exports
         const generation = this.generation;
         const snapshot = { ...this.state };
@@ -245,7 +357,7 @@ export default class LivingSubtitleController {
         let result: LivingSubtitleResult;
         try {
             const outcome = await Promise.race([
-                this.actions.markKnown(word.text, definition.status === 'success' ? (definition.lemmas ?? []) : []),
+                this.actions.markKnown(word.text, knownLemmas(definition)),
                 new Promise<never>((_, reject) => {
                     timeout = setTimeout(() => reject(new Error('timeout')), actionTimeoutMs);
                 }),

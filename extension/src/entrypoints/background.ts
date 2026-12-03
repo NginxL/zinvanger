@@ -78,6 +78,9 @@ import PageConfigHandler from '@/handlers/asbplayerv2/page-config-handler';
 import EncodeMp3Handler from '@/handlers/video/encode-mp3-handler';
 import { DictionaryDB } from '@project/common/dictionary-db/dictionary-db';
 import DictionaryHandler from '@/handlers/dictionary/dictionary-handler';
+import TermDictionaryHandler from '@/handlers/term-dictionary/term-dictionary-handler';
+import { TermDictionary } from '@project/common/term-dictionary';
+import { localTermDictionaryClient } from '@project/common/term-dictionary/client';
 import SaveTokenLocalHandler from '@/handlers/asbplayerv2/save-token-local-handler';
 import { ExtensionGlobalStateProvider } from '@/services/extension-global-state-provider';
 import { lt as semverLt } from 'semver';
@@ -175,6 +178,9 @@ export default defineBackground(() => {
     const imageCapturer = new ImageCapturer(settings);
     const cardPublisher = new CardPublisher(settings, tabRegistry);
     const dictionaryDB = new DictionaryDB(settings);
+    // The store needs Web Locks, which desktop Firefox before 96 lacks; settings hide Built-in there.
+    const termDictionary = 'locks' in navigator ? new TermDictionary() : undefined;
+    termDictionary?.recover().catch((error) => asbError('background', 'Failed to recover term dictionaries:', error));
     const externalConnectionCoordinator = new ExternalConnectionCoordinator({
         globalStateProvider,
         settings,
@@ -213,6 +219,9 @@ export default defineBackground(() => {
         new CopyToClipboardHandler(),
         new EncodeMp3Handler(),
         new DictionaryHandler(dictionaryDB, tabRegistry),
+        ...(termDictionary
+            ? [new TermDictionaryHandler(localTermDictionaryClient(termDictionary, settings, 'extension'))]
+            : []),
         new VideoDisappearedHandler(tabRegistry),
         new RequestingActiveTabPermissionHandler(),
         new CopySubtitleHandler(tabRegistry),
