@@ -156,7 +156,7 @@ describe('LivingSubtitleHost', () => {
         host.unbind();
     });
 
-    it('carries a meaning chosen in the card frame back to the controller', async () => {
+    it('carries selected and included meanings from the card frame back to the controller', async () => {
         const { host, context, span, click, lastModel } = setup();
         const meaning = (dictionary: string, gloss: string) => ({
             headword: 'zetten',
@@ -182,6 +182,12 @@ describe('LivingSubtitleHost', () => {
         await flush();
         expect(lastModel().definition.selected).toEqual({ candidate: 0, sense: 1 });
         expect(minedDefinition(lastModel().definition)).toBe('to put');
+
+        (host as any).action({ type: 'toggle-sense', candidate: 0, sense: 0 });
+        await flush();
+        expect(minedDefinition(lastModel().definition)).toBe(
+            '<div><b>nl-en</b><br>to put</div><div><b>nl-nl</b><br>plaatsen</div>'
+        );
         host.unbind();
     });
 

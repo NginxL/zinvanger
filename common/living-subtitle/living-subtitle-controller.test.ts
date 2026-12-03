@@ -323,7 +323,7 @@ describe('LivingSubtitleController', () => {
                     form: word,
                     span: { start: 4, end: 9 },
                     lemmas: [word],
-                    senses: [sense(word, text), sense('goed', 'good', word)],
+                    senses: [sense(word, text), { ...sense('goed', 'good', word), dictionary: 'nl-en <test>' }],
                 },
             ],
         });
@@ -348,6 +348,28 @@ describe('LivingSubtitleController', () => {
             void controller.mine();
             expect(minedDefinition(mines[0].state.definition)).toBe('good');
             expect(mines[0].state.word?.text).toBe('beter'); // the surface word, whatever meaning wins
+        });
+
+        it('mines included meanings with their dictionary names and keeps them separate from Known', async () => {
+            const { controller, knowns, mines, state } = await opened();
+            controller.toggleIncludedSense(0, 1);
+            void controller.markKnown();
+            expect(knowns[0]).toMatchObject({ word: 'beter', lemmas: ['beter'] });
+            void controller.mine();
+            expect(minedDefinition(mines[0].state.definition)).toBe(
+                '<div><b>nl-nl</b><br>better</div><div><b>nl-en &lt;test&gt;</b><br>good</div>'
+            );
+
+            controller.toggleIncludedSense(0, 0);
+            expect(minedDefinition(state().definition)).toBe('good');
+            expect(minedDefinition(mines[0].state.definition)).toContain('better');
+            controller.toggleIncludedSense(0, 1);
+            expect(minedDefinition(state().definition)).toBeUndefined();
+            mines[0].result.resolve('saved');
+            knowns[0].result.resolve('');
+            await flush();
+            await controller.mine();
+            expect(mines).toHaveLength(1);
         });
 
         it("marks the candidate's own form Known for its own meaning", async () => {

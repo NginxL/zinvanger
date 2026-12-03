@@ -164,7 +164,7 @@ export default class LivingSubtitleHost {
 
     private action(action: LivingSubtitleAction) {
         if (typeof action === 'object') {
-            this.controller.selectSense(action.candidate, action.sense);
+            this.controller.applySenseAction(action);
             return;
         }
         switch (action) {

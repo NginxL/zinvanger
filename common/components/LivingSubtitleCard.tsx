@@ -4,15 +4,21 @@ import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import { alpha, useTheme } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SafeContent from '@project/common/components/SafeContent';
-import { distinctLemma, selectedSense } from '@project/common/living-subtitle/living-subtitle-controller';
+import {
+    distinctLemma,
+    includedSenses,
+    sameSense,
+    selectedSense,
+} from '@project/common/living-subtitle/living-subtitle-controller';
 import type { LookupResult } from '@project/common/term-dictionary';
 import { senseNodes } from '@project/common/term-dictionary/render';
 import type {
     LivingSubtitleDefinitionResult,
     LivingSubtitleResult,
+    LivingSubtitleSenseAction,
     SenseSelection,
 } from '@project/common/living-subtitle/living-subtitle-controller';
 
@@ -22,7 +28,7 @@ export type LivingSubtitleAction =
     | 'close-word'
     | 'escape'
     | 'retry-definition'
-    | ({ readonly type: 'select-sense' } & SenseSelection);
+    | LivingSubtitleSenseAction;
 
 interface Props {
     readonly word: string;
@@ -41,65 +47,95 @@ type Found = Extract<LookupResult, { kind: 'found' }>;
 function Meanings({
     lookup,
     selected,
+    included,
     onSelect,
+    onToggle,
 }: {
     readonly lookup: Found;
     readonly selected: SenseSelection;
+    readonly included: readonly SenseSelection[];
     readonly onSelect: (selection: SenseSelection) => void;
+    readonly onToggle: (selection: SenseSelection) => void;
 }) {
     const { t } = useTranslation();
-    const options = lookup.candidates.flatMap((candidate, c) =>
-        candidate.senses.map((_, s) => ({ candidate: c, sense: s }))
+    const [showAll, setShowAll] = useState(false);
+    const [showIncluded, setShowIncluded] = useState(false);
+    const allOptions = lookup.candidates.flatMap(({ senses }, candidate) =>
+        senses.map((_, sense) => ({ candidate, sense }))
     );
-    const current = options.findIndex((o) => o.candidate === selected.candidate && o.sense === selected.sense);
+    const dictionaryOf = ({ candidate, sense }: SenseSelection) =>
+        lookup.candidates[candidate].senses[sense].dictionary;
+    const best = new Map<string, SenseSelection>();
+    for (const option of lookup.bestMatches ?? allOptions) {
+        const dictionary = dictionaryOf(option);
+        if (!best.has(dictionary)) best.set(dictionary, option);
+    }
+    best.set(dictionaryOf(selected), selected);
+    const isIncluded = (option: SenseSelection) => included.some((item) => sameSense(item, option));
+    const extraIncluded = included.filter((option) => {
+        const match = best.get(dictionaryOf(option));
+        return !match || !sameSense(match, option);
+    });
+    const visible = showIncluded ? included : showAll ? allOptions : [...best.values(), ...extraIncluded];
+    const current = visible.findIndex((option) => sameSense(option, selected));
+    const listRef = useRef<HTMLDivElement>(null);
     const radios = useRef<(HTMLElement | null)[]>([]);
-    const move = (by: number) => {
-        const next = (current + by + options.length) % options.length;
-        onSelect(options[next]);
-        radios.current[next]?.focus();
+    const select = (index: number) => {
+        onSelect(visible[index]);
+        radios.current[index]?.focus();
     };
-    return (
+    const list = (
         <Box
+            ref={listRef}
             role="radiogroup"
+            tabIndex={-1}
             aria-label={t('livingSubtitle.meanings')}
+            sx={{ overflowY: 'auto', overscrollBehaviorY: 'contain', touchAction: 'pan-y' }}
             onKeyDown={(e) => {
                 const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-                if (by === undefined) return;
+                const from = e.target instanceof HTMLElement ? radios.current.indexOf(e.target) : -1;
+                if (from === -1 || (by === undefined && e.key !== ' ')) return;
                 e.preventDefault();
-                move(by);
+                select(by === undefined ? from : (from + by + visible.length) % visible.length);
             }}
         >
-            {lookup.candidates.map((candidate, c) => (
-                <Box key={c} sx={{ '& + &': { mt: 1 } }}>
-                    {lookup.candidates.length > 1 && (
-                        <Typography
-                            variant="overline"
-                            component="div"
-                            sx={{ lineHeight: 1.6, color: 'text.secondary' }}
-                        >
-                            {candidate.form}
-                        </Typography>
-                    )}
-                    {candidate.senses.map((sense, s) => {
-                        const index = options.findIndex((o) => o.candidate === c && o.sense === s);
-                        const checked = index === current;
-                        return (
+            {visible.map((option, index) => {
+                const candidate = lookup.candidates[option.candidate];
+                const sense = candidate.senses[option.sense];
+                const checked = index === current;
+                const added = isIncluded(option);
+                const newGroup = index === 0 || visible[index - 1].candidate !== option.candidate;
+                const action = t(added ? 'livingSubtitle.removeMeaning' : 'livingSubtitle.addMeaning');
+                return (
+                    <Box key={`${option.candidate}:${option.sense}`} sx={{ mt: newGroup && index > 0 ? 1 : 0 }}>
+                        {newGroup && lookup.candidates.length > 1 && (
+                            <Typography
+                                variant="overline"
+                                component="div"
+                                sx={{ lineHeight: 1.6, color: 'text.secondary' }}
+                            >
+                                {candidate.form}
+                            </Typography>
+                        )}
+                        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
                             <Box
-                                key={s}
                                 ref={(element: HTMLElement | null) => {
                                     radios.current[index] = element;
                                 }}
                                 role="radio"
                                 aria-checked={checked}
-                                tabIndex={checked ? 0 : -1}
-                                onClick={() => onSelect({ candidate: c, sense: s })}
+                                tabIndex={checked || (current === -1 && index === 0) ? 0 : -1}
+                                onClick={() => onSelect(option)}
                                 sx={{
                                     cursor: 'pointer',
-                                    pl: 1.25,
+                                    flex: 1,
+                                    minWidth: 0,
+                                    px: 1,
                                     py: 0.5,
-                                    borderLeft: 2,
-                                    borderColor: checked ? 'primary.main' : 'transparent',
-                                    bgcolor: (theme) => (checked ? alpha(theme.palette.primary.main, 0.08) : undefined),
+                                    borderLeft: 4,
+                                    borderRadius: 1,
+                                    borderColor: added ? 'primary.main' : 'transparent',
+                                    bgcolor: (theme) => (checked ? alpha(theme.palette.primary.main, 0.23) : undefined),
                                     '&:focus-visible': { outline: 1, outlineColor: 'primary.main' },
                                 }}
                             >
@@ -129,11 +165,58 @@ function Meanings({
                                     <SafeContent nodes={senseNodes(sense)} />
                                 </Box>
                             </Box>
-                        );
-                    })}
-                </Box>
-            ))}
+                            {allOptions.length > 1 && (
+                                <Button
+                                    size="small"
+                                    variant={added ? 'text' : 'outlined'}
+                                    aria-label={`${action} · ${sense.headword} · ${sense.dictionary}`}
+                                    sx={{ borderRadius: 99, flexShrink: 0, mt: 0.25 }}
+                                    onClick={(event) => {
+                                        const match = best.get(sense.dictionary);
+                                        const rowWillHide =
+                                            showIncluded || (!showAll && match && !sameSense(match, option));
+                                        if (added && rowWillHide && event.currentTarget === document.activeElement) {
+                                            listRef.current?.focus({ preventScroll: true });
+                                        }
+                                        if (showIncluded && included.length === 1) setShowIncluded(false);
+                                        onToggle(option);
+                                    }}
+                                >
+                                    {action}
+                                </Button>
+                            )}
+                        </Box>
+                    </Box>
+                );
+            })}
         </Box>
+    );
+    return (
+        <>
+            {list}
+            {allOptions.length > 1 && (
+                <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', flexShrink: 0 }}>
+                    {best.size < allOptions.length && !showIncluded && (
+                        <Button
+                            size="small"
+                            aria-expanded={showAll}
+                            onClick={() => setShowAll((previous) => !previous)}
+                        >
+                            {t(showAll ? 'livingSubtitle.bestMatches' : 'livingSubtitle.allMeanings')}
+                        </Button>
+                    )}
+                    {included.length > 0 && (
+                        <Button
+                            size="small"
+                            aria-pressed={showIncluded}
+                            onClick={() => setShowIncluded((previous) => !previous)}
+                        >
+                            {t(showIncluded ? 'livingSubtitle.showAllMatches' : 'livingSubtitle.showSelected')}
+                        </Button>
+                    )}
+                </Box>
+            )}
+        </>
     );
 }
 
@@ -141,10 +224,15 @@ function Meanings({
 export default function LivingSubtitleCard({ word, definition, mining, known, onAction }: Props) {
     const { t } = useTranslation();
     const theme = useTheme();
-    const lemma = distinctLemma(word, selectedSense(definition)?.sense.headword);
+    const sense = selectedSense(definition)?.sense;
+    const lemma = distinctLemma(word, sense?.headword);
     const found =
         definition.status === 'success' && definition.lookup.kind === 'found'
-            ? { lookup: definition.lookup, selected: definition.selected }
+            ? {
+                  lookup: definition.lookup,
+                  selected: definition.selected,
+                  included: includedSenses(definition),
+              }
             : undefined;
     return (
         <Box
@@ -163,15 +251,23 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                 width: 300,
                 maxWidth: '100%',
                 maxHeight: 360,
+                display: 'flex',
+                flexDirection: 'column',
                 overflowY: 'auto',
                 textAlign: 'left',
             }}
         >
-            <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+            <Box sx={{ display: 'flex', flexShrink: 0, alignItems: 'flex-start', gap: 1 }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography
                         component="strong"
-                        sx={{ display: 'block', fontSize: '1.3rem', fontWeight: 700, lineHeight: 1.2 }}
+                        sx={{
+                            display: 'block',
+                            fontSize: '1.3rem',
+                            fontWeight: 700,
+                            lineHeight: 1.2,
+                            overflowWrap: 'anywhere',
+                        }}
                     >
                         {word}
                         {lemma && (
@@ -181,9 +277,17 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                             </Box>
                         )}
                     </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                        {t('livingSubtitle.meaningInContext')}
-                    </Typography>
+                    {sense?.dictionary && (
+                        <Typography
+                            component="div"
+                            variant="caption"
+                            color="text.secondary"
+                            noWrap
+                            title={sense.dictionary}
+                        >
+                            {sense.dictionary}
+                        </Typography>
+                    )}
                 </Box>
                 <IconButton
                     size="small"
@@ -199,8 +303,9 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                     mt: 1.25,
                     mb: 1.5,
                     minHeight: 24,
-                    // a list of meanings marks the selected one instead
-                    ...(found ? {} : { pl: 1.25, borderLeft: 2, borderColor: 'primary.main' }),
+                    ...(found
+                        ? { display: 'flex', flexDirection: 'column' }
+                        : { pl: 1.25, borderLeft: 2, borderColor: 'primary.main', overflowY: 'auto' }),
                 }}
             >
                 {definition.status === 'pending' && (
@@ -213,7 +318,9 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                     <Meanings
                         lookup={found.lookup}
                         selected={found.selected}
+                        included={found.included}
                         onSelect={(selection) => onAction({ type: 'select-sense', ...selection })}
+                        onToggle={(selection) => onAction({ type: 'toggle-sense', ...selection })}
                     />
                 )}
                 {definition.status === 'success' && !found && (
@@ -230,7 +337,7 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                     </Typography>
                 )}
             </Box>
-            <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1 }}>
+            <Box sx={{ display: 'flex', flexShrink: 0, justifyContent: 'center', flexWrap: 'wrap', gap: 1 }}>
                 {known && (
                     <Button
                         variant="outlined"
@@ -256,7 +363,9 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                     size="small"
                     sx={{ borderRadius: 99, px: 2 }}
                     // wait for the meaning, so the card is not mined without its definition
-                    disabled={mining.status === 'pending' || definition.status === 'pending'}
+                    disabled={
+                        mining.status === 'pending' || definition.status === 'pending' || found?.included.length === 0
+                    }
                     onClick={() => onAction('mine')}
                 >
                     {t(
@@ -264,11 +373,14 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                             ? 'livingSubtitle.mining'
                             : mining.status === 'success'
                               ? 'livingSubtitle.mined'
-                              : 'livingSubtitle.mine'
+                              : (found?.included.length ?? 0) > 1
+                                ? 'livingSubtitle.mineMeanings'
+                                : 'livingSubtitle.mine',
+                        { count: found?.included.length }
                     )}
                 </Button>
             </Box>
-            <Box role="status" aria-live="polite">
+            <Box role="status" aria-live="polite" sx={{ flexShrink: 0 }}>
                 {known?.status === 'error' && (
                     <Typography variant="body2" color="error" sx={{ mt: 1 }}>
                         {t('livingSubtitle.error.known')}{' '}

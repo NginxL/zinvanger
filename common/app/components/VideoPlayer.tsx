@@ -2414,8 +2414,11 @@ export default function VideoPlayer({
 
     const handleWordCardAction = useCallback(
         (action: LivingSubtitleAction) => {
-            if (typeof action === 'object') wordCardController.selectSense(action.candidate, action.sense);
-            else if (action === 'mine') void wordCardController.mine();
+            if (typeof action === 'object') {
+                wordCardController.applySenseAction(action);
+                return;
+            }
+            if (action === 'mine') void wordCardController.mine();
             else if (action === 'known') void wordCardController.markKnown();
             else if (action === 'retry-definition') wordCardController.retryDefinition();
             else wordCardController.closeWord();

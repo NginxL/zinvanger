@@ -53,6 +53,7 @@ export default function TermDictionariesSettings({ client, settings: allSettings
     const [listError, setListError] = useState<string>();
     const [jobs, setJobs] = useState<readonly ImportJob[]>([]);
     const store = client?.store;
+    const importQueue = useRef(Promise.resolve());
     // Imports finish after later renders: read and write the newest list, not the one an import started with.
     const latest = useRef({ settings, entries });
     latest.current = { settings, entries };
@@ -104,11 +105,16 @@ export default function TermDictionariesSettings({ client, settings: allSettings
         await refresh();
     };
 
+    const enqueueImport = (job: ImportJob, language?: string) => {
+        update(job, { missingLanguage: undefined });
+        importQueue.current = importQueue.current.then(() => importFile(job, language));
+    };
+
     const importFiles = (files: FileList | null) => {
         const added = [...(files ?? [])].map((file) => ({ id: nextJobId++, file, done: 0, total: 0 }));
         setJobs((all) => [...all, ...added]);
-        // One at a time: each bank is parsed in memory, so parallel imports multiply the peak.
-        void added.reduce((previous, job) => previous.then(() => importFile(job)), Promise.resolve());
+        // Queue across picker selections and retries, before reading ZIPs into memory.
+        added.forEach((job) => enqueueImport(job));
     };
 
     const remove = async (title: string) => {
@@ -215,7 +221,7 @@ export default function TermDictionariesSettings({ client, settings: allSettings
                     {job.missingLanguage !== undefined ? (
                         <LanguagePrompt
                             title={job.missingLanguage}
-                            onSubmit={(language) => void importFile(job, language)}
+                            onSubmit={(language) => enqueueImport(job, language)}
                         />
                     ) : job.error ? (
                         <Alert severity="error" onClose={() => setJobs((all) => all.filter((j) => j.id !== job.id))}>

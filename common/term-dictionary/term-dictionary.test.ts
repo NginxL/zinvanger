@@ -265,6 +265,32 @@ describe('TermDictionary lookup', () => {
         ]);
     });
 
+    it('ranks direct phrases within each dictionary and returns best matches in dictionary order', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [row('op zoek naar', ['gericht op het vinden van'])],
+            })
+        );
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'nl-en', targetLanguage: 'en' }),
+                'term_bank_1.json': [
+                    row('op zoek naar', [to('zoeken')]),
+                    row('zoeken', ['to search']),
+                    row('op zoek', ['in search of']),
+                ],
+            })
+        );
+        const result = await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek', ['nl-en', 'nl-nl']);
+        expect(forms(result)).toEqual(['op zoek naar', 'op zoek']);
+        expect(
+            result.kind === 'found' &&
+                result.bestMatches?.map(({ candidate, sense }) => result.candidates[candidate].senses[sense].glosses)
+        ).toEqual([['in search of'], ['gericht op het vinden van']]);
+    });
+
     it('breaks phrase ties left to right and keeps the lowercase line-start form first', async () => {
         const dictionary = new TermDictionary(dbName());
         await dictionary.import(
@@ -499,6 +525,39 @@ describe('TermDictionary import', () => {
             resume();
             gate.mockRestore();
         }
+    });
+
+    it('waits for one revision to finish writing before opening another across instances', async () => {
+        const db = newDb();
+        const first = new TermDictionary(db.name);
+        const second = new TermDictionary(db.name);
+        let opened!: () => void;
+        const opening = new Promise<void>((resolve) => (opened = resolve));
+        let resume!: () => void;
+        const resumed = new Promise<void>((resolve) => (resume = resolve));
+        const gate = gateOpens(async (name) => {
+            if (name === `${db.name}-1`) {
+                opened();
+                await resumed;
+            }
+        });
+        const writes: string[] = [];
+        const importFirst = first.import(nlNl, { onProgress: () => void writes.push('nl-nl') });
+        let importSecond: Promise<DictionaryEntry> | undefined;
+        try {
+            await within(opening, 'the first revision reached its write');
+            importSecond = second.import(nlEn, { onProgress: () => void writes.push('nl-en') });
+            await until(
+                async () =>
+                    writes.includes('nl-en') ||
+                    !!(await navigator.locks.query()).pending?.some((l) => l.name === db.importLock),
+                'the second revision wrote a bank or queued for the import lock'
+            );
+        } finally {
+            resume();
+            await Promise.all([importFirst, importSecond]).finally(() => gate.mockRestore());
+        }
+        expect(writes).toEqual(['nl-nl', 'nl-nl', 'nl-en']);
     });
 
     it('runs one import or remove of a title at a time, across database instances', async () => {

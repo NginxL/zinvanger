@@ -18,6 +18,7 @@ export type {
     DefinitionGloss,
     LookupResult,
     SenseGroup,
+    SenseSelection,
     Span,
     Word,
 } from '@project/common/term-dictionary/lookup';

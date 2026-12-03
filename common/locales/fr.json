@@ -936,6 +936,13 @@
             "builtInUnavailable": "The imported dictionaries could not be read. Try again, or import them again in settings."
         },
         "via": "via {{form}}",
-        "meanings": "Meanings"
+        "meanings": "Meanings",
+        "allMeanings": "All meanings",
+        "bestMatches": "Best matches",
+        "addMeaning": "Add",
+        "removeMeaning": "Remove",
+        "showSelected": "Show selected",
+        "showAllMatches": "Back to matches",
+        "mineMeanings": "Mine {{count}} meanings"
     }
 }

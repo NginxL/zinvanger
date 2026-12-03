@@ -2,10 +2,10 @@ import type { IndexedSubtitleModel, SubtitleModel } from '@project/common';
 import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
 import { HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
-import type { Candidate, LookupResult, SenseGroup, Span } from '@project/common/term-dictionary';
+import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
 import type { AsbplayerSettings } from '@project/common/settings';
 import { splitWords } from '@project/common/term-dictionary/lookup';
-import { senseHtml } from '@project/common/term-dictionary/render';
+import { nodesToHtml, senseHtml } from '@project/common/term-dictionary/render';
 
 export interface LivingSubtitleTarget {
     readonly video: string;
@@ -38,14 +38,24 @@ export type LivingSubtitleResult =
     | { status: 'success'; text: string }
     | { status: 'error'; message: string };
 
-export interface SenseSelection {
-    readonly candidate: number;
-    readonly sense: number;
-}
+export type { SenseSelection } from '@project/common/term-dictionary';
+
+export type LivingSubtitleSenseAction = SenseSelection & { readonly type: 'select-sense' | 'toggle-sense' };
+
+type SuccessfulDefinition = {
+    status: 'success';
+    lookup: LookupResult;
+    selected: SenseSelection;
+    /** Until Add or Remove is used, mining follows the active meaning. */
+    included?: readonly SenseSelection[];
+};
 
 export type LivingSubtitleDefinitionResult =
     | Exclude<LivingSubtitleResult, { status: 'success' }>
-    | { status: 'success'; lookup: LookupResult; selected: SenseSelection };
+    | SuccessfulDefinition;
+
+export const includedSenses = ({ included, selected }: SuccessfulDefinition): readonly SenseSelection[] =>
+    included ?? [selected];
 
 /** A word-card lookup: the HTML-stripped cue and the clicked word's UTF-16 span in it. */
 export interface WordLookupRequest {
@@ -68,6 +78,8 @@ export const wordLookupSourceOf = ({
         termDictionaries,
     ]);
 
+export const sameSense = (a: SenseSelection, b: SenseSelection) => a.candidate === b.candidate && a.sense === b.sense;
+
 /** The selected meaning and the candidate it belongs to, when the lookup found one. */
 export const selectedSense = (
     definition: LivingSubtitleDefinitionResult
@@ -84,10 +96,17 @@ export const knownLemmas = (definition: LivingSubtitleDefinitionResult): readonl
     return selected.sense.via === undefined ? selected.candidate.lemmas : [selected.sense.headword];
 };
 
-/** The selected meaning as Anki field HTML, built from allowed elements only. */
+/** The included meanings as Anki field HTML, built from allowed elements and escaped dictionary names. */
 export const minedDefinition = (definition: LivingSubtitleDefinitionResult): string | undefined => {
-    const selected = selectedSense(definition);
-    return (selected && senseHtml(selected.sense)) || undefined;
+    if (definition.status !== 'success' || definition.lookup.kind !== 'found') return undefined;
+    const { candidates } = definition.lookup;
+    const meanings = includedSenses(definition).map(({ candidate, sense }) => candidates[candidate].senses[sense]);
+    if (meanings.length === 1) return senseHtml(meanings[0]) || undefined;
+    return (
+        meanings
+            .map((sense) => `<div><b>${nodesToHtml([sense.dictionary])}</b><br>${senseHtml(sense)}</div>`)
+            .join('') || undefined
+    );
 };
 
 export interface LivingSubtitleState {
@@ -249,12 +268,32 @@ export default class LivingSubtitleController {
         this.emit();
     }
 
-    /** Picks a meaning in the open card; Known and Mine use it. */
+    applySenseAction(action: LivingSubtitleSenseAction) {
+        if (action.type === 'select-sense') this.selectSense(action.candidate, action.sense);
+        else this.toggleIncludedSense(action.candidate, action.sense);
+    }
+
+    /** Picks the active meaning for Known and for mining before Add or Remove is used. */
     selectSense(candidate: number, sense: number) {
         const { definition } = this.state;
         if (definition.status !== 'success' || definition.lookup.kind !== 'found') return;
         if (definition.lookup.candidates[candidate]?.senses[sense] === undefined) return;
         this.state.definition = { ...definition, selected: { candidate, sense } };
+        this.emit();
+    }
+
+    toggleIncludedSense(candidate: number, sense: number) {
+        const { definition } = this.state;
+        if (definition.status !== 'success' || definition.lookup.kind !== 'found') return;
+        if (definition.lookup.candidates[candidate]?.senses[sense] === undefined) return;
+        const selection = { candidate, sense };
+        const included = includedSenses(definition);
+        this.state.definition = {
+            ...definition,
+            included: included.some((item) => sameSense(item, selection))
+                ? included.filter((item) => !sameSense(item, selection))
+                : [...included, selection],
+        };
         this.emit();
     }
 
@@ -267,7 +306,8 @@ export default class LivingSubtitleController {
                     timeout = setTimeout(() => reject(new Error('dictionaryUnavailable')), actionTimeoutMs);
                 }),
             ]);
-            return { status: 'success', lookup, selected: { candidate: 0, sense: 0 } };
+            const selected = (lookup.kind === 'found' && lookup.bestMatches?.[0]) || { candidate: 0, sense: 0 };
+            return { status: 'success', lookup, selected };
         } catch (error) {
             return { status: 'error', message: error instanceof Error ? error.message : String(error) };
         } finally {
@@ -276,7 +316,15 @@ export default class LivingSubtitleController {
     }
 
     async mine() {
-        if (this.disposed || !this.state.word || this.state.mining.status === 'pending') return;
+        const { definition } = this.state;
+        if (
+            this.disposed ||
+            !this.state.word ||
+            this.state.mining.status === 'pending' ||
+            (definition.status === 'success' && definition.included?.length === 0)
+        ) {
+            return;
+        }
         this.capture(); // hold the sentence, so the next cue cannot replace it while the card exports
         const generation = this.generation;
         const snapshot = { ...this.state };

@@ -81,6 +81,7 @@ export default function LivingSubtitleUi({ bridge }: Props) {
                 }}
                 sx={{
                     display: 'inline-flex',
+                    flexDirection: 'column',
                     p: 1.5,
                     width: 'max-content', // measured size must not depend on the frame's current viewport
                     maxWidth: model.maxWidth,

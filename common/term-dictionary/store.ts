@@ -49,6 +49,10 @@ export class TermDictionaryDatabase extends Dexie {
         return JSON.stringify([this.name, 'title', title]);
     }
 
+    get importLock() {
+        return JSON.stringify([this.name, 'import']);
+    }
+
     get catalogLock() {
         return JSON.stringify([this.name, 'catalog']);
     }
@@ -144,24 +148,33 @@ async function importLocked(
     });
     const revision = new RevisionDatabase(staged.database);
     try {
-        // Created up front, so a dictionary whose banks are all empty still has a database to read.
-        await revision.open();
-        let maxTermWords = 0;
-        let termCount = 0;
-        let banksDone = 0;
-        for (const bank of archive.banks()) {
-            if (bank.kind === 'terms') {
-                await addInBatches(revision.terms, bank.entries, signal);
-                termCount += bank.entries.length;
-                for (const { term } of bank.entries) maxTermWords = Math.max(maxTermWords, term.split(' ').length);
-            } else {
-                await addInBatches(revision.frequencies, bank.entries, signal);
+        // Chromium shares the IndexedDB backing store across revision databases. Keep bank writes serial,
+        // but release this lock before publishing or deleting revisions, which can wait for readers.
+        const ready = await navigator.locks.request(db.importLock, { signal }, async () => {
+            try {
+                // Created up front, so a dictionary whose banks are all empty still has a database to read.
+                await revision.open();
+                let maxTermWords = 0;
+                let termCount = 0;
+                let banksDone = 0;
+                for (const bank of archive.banks()) {
+                    if (bank.kind === 'terms') {
+                        await addInBatches(revision.terms, bank.entries, signal);
+                        termCount += bank.entries.length;
+                        for (const { term } of bank.entries) {
+                            maxTermWords = Math.max(maxTermWords, term.split(' ').length);
+                        }
+                    } else {
+                        await addInBatches(revision.frequencies, bank.entries, signal);
+                    }
+                    onProgress?.(++banksDone, archive.bankCount);
+                }
+                signal?.throwIfAborted();
+                return { ...staged, state: 'ready' as const, termCount, maxTermWords };
+            } finally {
+                revision.close();
             }
-            onProgress?.(++banksDone, archive.bankCount);
-        }
-        signal?.throwIfAborted();
-        const ready: DictionaryRecord = { ...staged, state: 'ready', termCount, maxTermWords };
-        revision.close();
+        });
         // Async callbacks: Node's Web Locks release at once when a callback returns a Dexie promise, a non-native thenable.
         const retired = await navigator.locks.request(db.catalogLock, { signal }, async () => {
             signal?.throwIfAborted();
@@ -181,7 +194,6 @@ async function importLocked(
         await db.drop(retired).catch(() => undefined);
         return ready;
     } catch (e) {
-        revision.close();
         // The next import of this title also drops it, so a failed cleanup loses nothing.
         await db.drop([staged]).catch(() => undefined);
         throw e;
