@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { asbLog } from '@project/common/util/log';
 import { beforeAll, describe, expect, it } from '@jest/globals';
-import { lookup } from '@project/common/term-dictionary/lookup';
+import { analyzeWords, lookup, splitWords } from '@project/common/term-dictionary/lookup';
 import type { Candidate, LookupResult, TermRow, TermSource } from '@project/common/term-dictionary/lookup';
 import { openArchive } from '@project/common/term-dictionary/archive';
 import heldOut from '@project/common/term-dictionary/fixtures/nl-held-out.json';
@@ -161,5 +161,58 @@ async function report(source: TermSource, name: string, cases: { line: string; w
             'term-dictionary',
             `warm in-memory lookup p95 ${latencies[Math.floor(latencies.length * 0.95)].toFixed(2)} ms`
         );
+    });
+
+    it('analyzes subtitle words for annotations with the lemmas the word card gives', async () => {
+        const lemmasOf = async (words: string[]) =>
+            (await analyzeWords(source, words, dictionaries)).map((a) => a.lemmas);
+        const words = ['ging', 'Het', 'Ga', 'Kom', 'Ja', 'goed', 'beter', 'gegaan', 'zei', 'werkten', "'n", 'z’n'];
+        const lemmas = Object.fromEntries((await lemmasOf(words)).map((l, i) => [words[i], l]));
+        expect(lemmas).toMatchObject({
+            ging: ['gaan'],
+            Het: ['het'],
+            Kom: ['kom'], // `kom` (bowl) has its own meanings, so the spec's rule keeps it; see the S15 log
+            Ja: ['ja'],
+            goed: ['goed'], // not `beter`, though the two redirect to each other
+            beter: ['beter'],
+            gegaan: expect.arrayContaining(['gaan']),
+            zei: expect.arrayContaining(['zeggen']),
+            werkten: expect.arrayContaining(['werken']),
+            "'n": ["'n"],
+            'z’n': ["z'n"],
+        });
+        expect(lemmas.Ga).toContain('gaan');
+
+        // The held-out clicks: annotations analyze the word alone, the card also offers phrases around it.
+        const cases = heldOut.cases;
+        const analyzed = await lemmasOf(cases.map((c) => c.word));
+        let expected = 0;
+        let sameAsCard = 0;
+        const differences = [];
+        for (const [i, { line, word, expected: want }] of cases.entries()) {
+            if (want.split('|').some((lemma) => analyzed[i].includes(lemma))) expected++;
+            const card = candidates(await click(source, line, word)).find((c) => !c.form.includes(' '));
+            if (JSON.stringify(card?.lemmas ?? []) === JSON.stringify(analyzed[i])) {
+                sameAsCard++;
+            } else {
+                differences.push(
+                    `  ${word}: card ${card?.lemmas.join('|') ?? 'miss'}, annotation ${analyzed[i].join('|')}`
+                );
+            }
+        }
+        const lineWords = cases.flatMap((c) => splitWords(c.line).map((w) => w.text));
+        const started = performance.now();
+        const lineAnalyses = await analyzeWords(source, lineWords, dictionaries);
+        const elapsed = performance.now() - started;
+        const misses = lineWords.filter((_, i) => lineAnalyses[i].lemmas.length === 0);
+        asbLog(
+            'term-dictionary',
+            `annotations held-out nl: expected lemma ${expected}/${cases.length}, same lemmas as the card ` +
+                `${sameAsCard}/${cases.length}; ${lineWords.length} line words analyzed in ${elapsed.toFixed(1)} ms ` +
+                `(in memory), ${misses.length} without lemmas: ${misses.join(', ')}\n${differences.join('\n')}`
+        );
+        expect(sameAsCard).toBe(cases.length);
+        // 32: a form with its own meanings is its own lemma, so `heeft`, `staat` and `moet` miss `hebben`, `staan`, `moeten`.
+        expect(expected).toBeGreaterThanOrEqual(32);
     });
 });

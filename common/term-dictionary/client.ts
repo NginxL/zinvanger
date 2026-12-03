@@ -1,6 +1,6 @@
 import type { SettingsProvider } from '@project/common/settings';
 // No runtime import of the store: content scripts use this module and must not bundle Dexie.
-import type { LookupResult, Span, TermDictionary } from '@project/common/term-dictionary';
+import type { LookupResult, Span, TermDictionary, WordAnalysis } from '@project/common/term-dictionary';
 import { selectDictionaries } from '@project/common/term-dictionary/selection';
 import type { DictionaryEntry } from '@project/common/term-dictionary/selection';
 import { asbError } from '@project/common/util/log';
@@ -12,6 +12,11 @@ export interface BuiltInLookupRequest {
     readonly language: string;
 }
 
+export interface BuiltInAnalyzeRequest {
+    readonly words: readonly string[];
+    readonly language: string;
+}
+
 /** Imported dictionaries as one environment reaches them: its own store, or the extension's through messages. */
 export interface TermDictionaryClient {
     /** Where imports live, so settings can say which store a dictionary is in. */
@@ -19,6 +24,8 @@ export interface TermDictionaryClient {
     list(): Promise<DictionaryEntry[]>;
     /** A miss is a result; rejects with a `livingSubtitle.error` key. */
     lookup(request: BuiltInLookupRequest): Promise<LookupResult>;
+    /** One analysis per word, for annotations and the Anki cache. Rejects like `lookup`. */
+    analyze(request: BuiltInAnalyzeRequest): Promise<WordAnalysis[]>;
     /** Present where this environment owns the store and so can import and remove. */
     readonly store?: TermDictionary;
 }
@@ -38,15 +45,24 @@ export const localTermDictionaryClient = (
     store,
     list: () => store.list(),
     async lookup({ cue, span, language }) {
-        if (!language) throw new Error('noBuiltInLanguage');
-        const [enabled, entries] = await Promise.all([settings.getSingle('termDictionaries'), store.list()]).catch(
-            unavailable
-        );
-        const selection = selectDictionaries(enabled, entries, language);
-        if (selection.dictionaries.length === 0) throw new Error('noBuiltInDictionary');
+        const selection = await selectionFor(store, settings, language);
         return store.lookup({ cue, span, ...selection }).catch(unavailable);
     },
+    async analyze({ words, language }) {
+        const selection = await selectionFor(store, settings, language);
+        return store.analyze(words, selection).catch(unavailable);
+    },
 });
+
+async function selectionFor(store: TermDictionary, settings: Pick<SettingsProvider, 'getSingle'>, language: string) {
+    if (!language) throw new Error('noBuiltInLanguage');
+    const [enabled, entries] = await Promise.all([settings.getSingle('termDictionaries'), store.list()]).catch(
+        unavailable
+    );
+    const selection = selectDictionaries(enabled, entries, language);
+    if (selection.dictionaries.length === 0) throw new Error('noBuiltInDictionary');
+    return selection;
+}
 
 /** Errors cross extension messaging as data. */
 export type TermDictionaryResponse<T> = { readonly result: T } | { readonly error: string };

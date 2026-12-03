@@ -440,6 +440,76 @@ describe('TermDictionary lookup', () => {
     });
 });
 
+describe('TermDictionary analyze', () => {
+    const analyze = async (words: string[], dictionaries = ['nl-nl', 'nl-en']) =>
+        (await importBoth()).analyze(words, { language: 'nl', dictionaries });
+
+    it('gives each word the lemmas Known uses, following one deinflection step', async () => {
+        const words = ['ging', 'gaan', 'goed', 'beter', 'Heen', 'zus', 'fiets', 'z’n', "'n"];
+        expect((await analyze(words)).map((a) => a.lemmas)).toEqual([
+            ['gaan'],
+            ['gaan'],
+            ['goed'],
+            ['beter'],
+            [],
+            [],
+            [],
+            ["z'n"],
+            ["'n"],
+        ]);
+    });
+
+    it('reads a capitalized word as its lowercase form first, and as written when that has no entry', async () => {
+        const dictionary = await importBoth();
+        await dictionary.import(
+            zip({ 'index.json': index({ title: 'names' }), 'term_bank_1.json': [row('Jan', ['jongensnaam'])] })
+        );
+        const words = ['Ga', 'Het', 'Ja', 'Jan'];
+        const analyses = await dictionary.analyze(words, { language: 'nl', dictionaries: ['nl-nl', 'names'] });
+        expect(analyses.map((a) => a.lemmas)).toEqual([['gaan'], ['het'], ['ja'], ['Jan']]);
+    });
+
+    it('glosses with the first meaning in dictionary order, as text without examples or attribution', async () => {
+        const analyses = await analyze(['ging', 'ja', 'fiets'], ['nl-en', 'nl-nl']);
+        expect(analyses.map((a) => a.gloss)).toEqual(['to go', 'duidt bevestiging aan', undefined]);
+    });
+
+    it('ranks a word by the lowest frequency of its forms and lemmas', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index({ title: 'freq', frequencyMode: 'rank-based' }),
+                'term_bank_1.json': [row('huis', ['woning']), row('huizen', [to('huis')]), row('boom', ['plant'])],
+                'term_meta_bank_1.json': [
+                    ['huis', 'freq', 120],
+                    ['huis', 'freq', { value: 7, displayValue: '7★' }],
+                    ['huizen', 'freq', 300],
+                    ['boom', 'freq', { displayValue: 'vaak' }],
+                ],
+            })
+        );
+        const analyses = await dictionary.analyze(['huizen', 'Huis', 'boom'], {
+            language: 'nl',
+            dictionaries: ['freq'],
+        });
+        expect(analyses.map((a) => a.frequency)).toEqual([7, 7, undefined]);
+    });
+
+    it("analyzes through the profile's switches, and names what is missing", async () => {
+        const client = localTermDictionaryClient(
+            await importBoth(),
+            { getSingle: async () => [{ title: 'nl-en', enabled: true }] } as any,
+            'app'
+        );
+        expect(await client.analyze({ words: ['gaan', 'het'], language: 'nl' })).toEqual([
+            { lemmas: ['gaan'], gloss: 'to go' },
+            { lemmas: [] },
+        ]);
+        await expect(client.analyze({ words: [], language: 'de' })).rejects.toThrow('noBuiltInDictionary');
+        await expect(client.analyze({ words: [], language: '' })).rejects.toThrow('noBuiltInLanguage');
+    });
+});
+
 describe('TermDictionary import', () => {
     const v2 = zip({
         'index.json': index({ revision: '2' }),
