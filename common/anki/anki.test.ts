@@ -201,6 +201,32 @@ it('escapes Anki query special characters', () => {
     expect(escapeAnkiQuery('a"b*c_d\\e:f')).toEqual('a\\"b\\*c\\_d\\\\e\\:f');
 });
 
+it('finds recent notes in the mining deck only, by deck ID', async () => {
+    const fetcher = new MockFetcher();
+    fetcher.fetch.mockImplementation(async (_url: any, body: any) =>
+        ankiConnectResponse(
+            body.action === 'deckNamesAndIds' ? { current: 1, 'Mining::Sub': 2, mining: 3, Café: 4 } : [5]
+        )
+    );
+    const anki = new Anki(testAnkiSettings, fetcher);
+
+    await expect(anki.findRecentNotes(1, 'Mining')).resolves.toEqual([5]);
+    expect(fetcher.fetch.mock.calls.at(-1)?.[1].params).toEqual({ query: 'added:1 did:3' });
+
+    // The configured name is e + combining acute (U+0301); Anki's is the precomposed é (U+00E9)
+    fetcher.fetch.mockClear();
+    await expect(anki.findRecentNotes(1, 'Café')).resolves.toEqual([5]);
+    expect(fetcher.fetch.mock.calls.at(-1)?.[1].params).toEqual({ query: 'added:1 did:4' });
+
+    fetcher.fetch.mockClear();
+    await expect(anki.findRecentNotes(1, 'Missing')).resolves.toEqual([]);
+    expect(fetcher.fetch.mock.calls.map(([, body]: [any, any]) => body.action)).toEqual(['deckNamesAndIds']);
+
+    fetcher.fetch.mockClear();
+    await anki.findRecentNotes(30, '');
+    expect(fetcher.fetch.mock.calls.map(([, body]: [any, any]) => body.params)).toEqual([{ query: 'added:30' }]);
+});
+
 it('escapes deck query characters without escaping colons', () => {
     expect(escapeAnkiDeckQuery('deck:name*with_"slash\\')).toEqual('deck:name\\*with\\_\\"slash\\\\');
 });
@@ -1226,6 +1252,7 @@ describe('Anki', () => {
         const fetcher = new MockFetcher();
         // Note ids include values whose lexicographic order differs from numeric order
         // ('11' < '4' as strings) and arrive newest-first to guard the numeric comparator.
+        fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse({ Sentences: 1 }));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([11, 4]));
         fetcher.fetch.mockResolvedValueOnce(
             ankiConnectResponse([
@@ -1258,12 +1285,13 @@ describe('Anki', () => {
 
         expect(result).toEqual('stored word');
         expect(fetcher.fetch.mock.calls).toEqual([
+            [testAnkiSettings.ankiConnectUrl, { action: 'deckNamesAndIds', version: 6 }],
             [
                 testAnkiSettings.ankiConnectUrl,
                 {
                     action: 'findNotes',
                     version: 6,
-                    params: { query: 'added:1' },
+                    params: { query: 'added:1 did:1' },
                 },
             ],
             [
@@ -1331,6 +1359,8 @@ describe('Anki', () => {
             };
             fetcher.fetch.mockImplementation(async (_url, body) => {
                 switch (body.action) {
+                    case 'deckNamesAndIds':
+                        return ankiConnectResponse({ Sentences: 1 });
                     case 'findNotes':
                         return ankiConnectResponse([4, 1, 11, 2, 3]);
                     case 'storeMediaFile':
@@ -1369,7 +1399,7 @@ describe('Anki', () => {
             ).resolves.toBe('word-11');
 
             const requests = fetcher.fetch.mock.calls.map((call) => call[1]);
-            expect(requests[0].params).toEqual({ query: 'added:2' });
+            expect(requests[1].params).toEqual({ query: 'added:2 did:1' });
             expect(requests.filter((request) => request.action === 'storeMediaFile')).toHaveLength(2);
             const updates = requests.filter((request) => request.action === 'updateNoteFields');
             expect(updates.map((request) => request.params.note.id)).toEqual([11, 4, 3]);
@@ -1392,6 +1422,7 @@ describe('Anki', () => {
 
     it('only updates the latest note when no sentence field is configured', async () => {
         const fetcher = new MockFetcher();
+        fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse({ Sentences: 1 }));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([11, 4]));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([makeNoteInfo({ noteId: 11 })]));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse(null));
@@ -1400,15 +1431,17 @@ describe('Anki', () => {
         await anki.export(makeExportArguments({ mode: 'updateLast', tags: [] }));
 
         expect(fetcher.fetch.mock.calls.map((call) => call[1].action)).toEqual([
+            'deckNamesAndIds',
             'findNotes',
             'notesInfo',
             'updateNoteFields',
         ]);
-        expect(fetcher.fetch.mock.calls[2][1].params.note.id).toBe(11);
+        expect(fetcher.fetch.mock.calls[3][1].params.note.id).toBe(11);
     });
 
     it('uses the per-export AnkiConnect URL override throughout updateLast exports', async () => {
         const fetcher = new MockFetcher();
+        fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse({ Sentences: 1 }));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([8]));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([makeNoteInfo({ noteId: 8 })]));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse(null));
@@ -1426,11 +1459,13 @@ describe('Anki', () => {
             'http://override.example.com:5678',
             'http://override.example.com:5678',
             'http://override.example.com:5678',
+            'http://override.example.com:5678',
         ]);
     });
 
     it('stores media in updateLast mode and returns the note id when the word field is unavailable', async () => {
         const fetcher = new MockFetcher();
+        fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse({ Sentences: 1 }));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([8]));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse('stored-audio.mp3'));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse('stored-image.jpeg'));
@@ -1465,12 +1500,13 @@ describe('Anki', () => {
 
         expect(result).toEqual(8);
         expect(fetcher.fetch.mock.calls).toEqual([
+            [testAnkiSettings.ankiConnectUrl, { action: 'deckNamesAndIds', version: 6 }],
             [
                 testAnkiSettings.ankiConnectUrl,
                 {
                     action: 'findNotes',
                     version: 6,
-                    params: { query: 'added:1' },
+                    params: { query: 'added:1 did:1' },
                 },
             ],
             [
@@ -1545,6 +1581,7 @@ describe('Anki', () => {
 
     it('returns the note id in updateLast mode when the stored word is empty', async () => {
         const fetcher = new MockFetcher();
+        fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse({ Sentences: 1 }));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([9]));
         fetcher.fetch.mockResolvedValueOnce(
             ankiConnectResponse([
@@ -1562,7 +1599,7 @@ describe('Anki', () => {
         const anki = new Anki(testAnkiSettings, fetcher);
 
         await expect(anki.export(makeExportArguments({ tags: [], mode: 'updateLast' }))).resolves.toEqual(9);
-        expect(fetcher.fetch).toHaveBeenCalledTimes(3);
+        expect(fetcher.fetch).toHaveBeenCalledTimes(4);
     });
 
     it('updates a specific note without querying recently added notes', async () => {
@@ -1630,6 +1667,7 @@ describe('Anki', () => {
 
     it('throws if updateLast cannot fetch info for the selected recent note', async () => {
         const fetcher = new MockFetcher();
+        fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse({ Sentences: 1 }));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([7]));
         fetcher.fetch.mockResolvedValueOnce(ankiConnectResponse([makeNoteInfo({ noteId: 8 })]));
         const anki = new Anki(testAnkiSettings, fetcher);
@@ -1688,6 +1726,8 @@ describe('refreshing the Anki card browser after an update', () => {
             }
 
             switch (body.action) {
+                case 'deckNamesAndIds':
+                    return ankiConnectResponse({ Sentences: 1 });
                 case 'findNotes':
                     return ankiConnectResponse([42]);
                 case 'notesInfo':
@@ -1709,7 +1749,8 @@ describe('refreshing the Anki card browser after an update', () => {
         await expect(anki.export(exportArguments('updateLast'))).resolves.toBe(42);
 
         expect(requestedActions(fetcher)).toEqual([
-            { action: 'findNotes', params: { query: 'added:1' } },
+            { action: 'deckNamesAndIds', params: undefined },
+            { action: 'findNotes', params: { query: 'added:1 did:1' } },
             { action: 'notesInfo', params: { notes: [42] } },
             { action: 'updateNoteFields', params: expect.any(Object) },
             { action: 'guiBrowse', params: { query: 'nid:1' } },
@@ -1724,6 +1765,7 @@ describe('refreshing the Anki card browser after an update', () => {
         await expect(anki.export(exportArguments('updateLast'))).resolves.toBe(42);
 
         expect(requestedActions(fetcher).map(({ action }) => action)).toEqual([
+            'deckNamesAndIds',
             'findNotes',
             'notesInfo',
             'updateNoteFields',

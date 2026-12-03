@@ -304,6 +304,20 @@ export class Anki {
         return response.result;
     }
 
+    async findRecentNotes(days: number, deck: string, ankiConnectUrl?: string): Promise<number[]> {
+        if (!deck) {
+            return this.findNotes(`added:${days}`, ankiConnectUrl);
+        }
+
+        // did: matches this deck only; a deck: search also matches subdecks and names like "current"
+        const response = await this._executeAction('deckNamesAndIds', null, ankiConnectUrl);
+        const deckIds: Record<string, number> = response.result;
+        // Anki compares deck names NFC-normalized and caseless
+        const key = (name: string) => name.normalize('NFC').toLowerCase();
+        const deckId = Object.entries(deckIds).find(([name]) => key(name) === key(deck))?.[1];
+        return deckId === undefined ? [] : this.findNotes(`added:${days} did:${deckId}`, ankiConnectUrl);
+    }
+
     async modelNames(ankiConnectUrl?: string): Promise<string[]> {
         const response = await this._executeAction('modelNames', null, ankiConnectUrl);
         return response.result;
@@ -567,7 +581,7 @@ export class Anki {
         const updateLastForSameLine = updateLast && this.settingsProvider.updateLastCardForSameSubtitle;
 
         const recentNotes = updateLast
-            ? await this.findNotes(updateLastForSameLine ? 'added:2' : 'added:1', ankiConnectUrl)
+            ? await this.findRecentNotes(updateLastForSameLine ? 2 : 1, this.settingsProvider.deck, ankiConnectUrl)
             : [];
         if (updateLast && recentNotes.length === 0) {
             throw new Error('Could not find note to update');
