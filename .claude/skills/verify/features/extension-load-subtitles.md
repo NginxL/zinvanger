@@ -1,0 +1,34 @@
+# Load subtitles in the extension
+
+On any page with a `<video>`, the user gives the extension a subtitle file and its cues render over the video in sync with playback.
+
+## Sub-features
+
+- `load-drop` dropping a `.srt/.vtt/.ass/.sup/.dfxp/.ttml2` file on the video loads it.
+- `load-toolbar` the overlay toolbar's `Load Subtitles` button opens the track picker.
+- `load-picker-file` the picker's `Open Files` loads a local file.
+- `load-render` the cue for the current time shows in `.asbplayer-subtitles`; the track's file name shows beside it.
+
+## How to get to it (user POV)
+
+- Drag a subtitle file from the file manager onto the video.
+- Hover the video, click `Load Subtitles` in the toolbar above it, then `Open Files`.
+- Press `Ctrl+Shift+F` (a browser command; not drivable, see Gotchas).
+- Right-click the page and choose the extension's load-subtitles menu item (not drivable).
+
+## Driving it with Playwright (`scripts/`)
+
+Preconditions:
+
+- Baseline preconditions from the README.
+- `streamingSubsDragAndDrop` is on (default).
+
+- **Drop a file (proven).** Run `node .claude/skills/verify/scripts/journey-extension-drop-subtitles.mjs`. It opens `fixtures/video.html`, waits for `.asbplayer-drag-zone-initial`, dispatches `dragenter` on `body` then `dragenter`/`dragover`/`drop` on the zone with `sample.nl.vtt`, seeks to 6 s and pauses. The transcript records `overlay text at 6 s: "Ik heb de trein naar Utrecht gemist.\n | sample.nl.vtt"` and `cue-at-6s.png` shows that line over the video at `6.0 s`.
+- **Toolbar → picker → Open Files (not yet scripted).** Hover the video (`page.mouse.move` over it), find `extFrame(page, 'mobile-video-overlay')`, click `getByRole('button', { name: 'Load Subtitles' })`. Wait for `extFrame(page, 'video-data-sync')`, start `page.waitForEvent('filechooser')`, click `getByText('Open Files', { exact: true })` in the picker frame and `setFiles` the `.vtt`. Expect the picker frame to go away and the same overlay text at 6 s.
+
+## Gotchas
+
+- The fixture page records its video at load (about 12 s). Await `window.fixtureReady` before looking for the drag zone, or the content script has nothing to bind to.
+- `Ctrl+Shift+F` via `page.keyboard` does nothing: it is a manifest command handled by the browser process.
+- `.asbplayer-subtitles` text includes the track label after the cue (`… | sample.nl.vtt`). Match the cue with `includes`, not equality.
+- Seek, then pause, before reading the overlay: the clip is only 12 s, so a playing video can pass the cue window.

@@ -1,0 +1,9 @@
+{
+    "name": "zinvanger-verify-harness",
+    "private": true,
+    "type": "module",
+    "description": "Drives the zinvanger extension and web app in Playwright's Chromium. Installed with npm, outside the pnpm workspace.",
+    "dependencies": {
+        "playwright-core": "1.65.0"
+    }
+}
