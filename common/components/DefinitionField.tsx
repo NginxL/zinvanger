@@ -30,8 +30,7 @@ export default function DefinitionField({ text, onTextChange }: Props) {
                 onKeyDown={(e) => e.key === 'Enter' && setEditing(true)}
                 sx={{
                     px: 1.5,
-                    pt: 1,
-                    pb: 1,
+                    py: 1,
                     cursor: 'text',
                     borderTopLeftRadius: 4,
                     borderTopRightRadius: 4,

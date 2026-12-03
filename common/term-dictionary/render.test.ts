@@ -61,6 +61,50 @@ describe('structured-content renderer', () => {
         );
     });
 
+    it('mines WTY labels and attribution away, but keeps line breaks and sibling text', () => {
+        const labelled = {
+            type: 'structured-content' as const,
+            content: [
+                { tag: 'span', data: { content: 'tags' }, content: [{ tag: 'span', content: 'uncount' }] },
+                'health',
+                { tag: 'br' },
+                'hit points',
+                { tag: 'div', data: { content: 'attribution' }, content: 'CC BY-SA' },
+            ],
+        };
+        expect(glossesHtml({ glosses: [labelled] })).toBe('health<br>hit points');
+        expect(senseHtml({ glosses: [labelled] })).toContain('uncount'); // the word card keeps the labels
+    });
+
+    it('keeps a one-item list that holds more than its item, and unwraps a one-item bullet list', () => {
+        const list = (tag: string, content: unknown[]) => ({
+            type: 'structured-content' as const,
+            content: { tag, content },
+        });
+        expect(glossesHtml({ glosses: [list('ul', [{ tag: 'li', content: 'to walk' }])] })).toBe('to walk');
+        expect(glossesHtml({ glosses: [list('ol', [{ tag: 'li', content: 'to walk' }, 'note'])] })).toBe(
+            '<ol><li>to walk</li>note</ol>'
+        );
+    });
+
+    it('mines nothing from a gloss that is only extras, and numbers several mined glosses', () => {
+        const onlyExtras = { type: 'structured-content' as const, content: { tag: 'details', content: 'Etymology' } };
+        expect(glossesHtml({ glosses: [onlyExtras] })).toBe('');
+        expect(glossesHtml({ glosses: ['to go', onlyExtras] })).toBe('to go');
+        expect(glossesHtml({ glosses: ['to go', wty] })).toBe('<ol><li>to go</li><li>duidt bevestiging aan</li></ol>');
+    });
+
+    it('still drops hostile content when mining', () => {
+        const hostile = {
+            type: 'structured-content' as const,
+            content: [
+                { tag: 'script', content: 'alert(1)' },
+                { tag: 'span', onclick: 'alert(1)', content: 'kept' },
+            ],
+        };
+        expect(glossesHtml({ glosses: [hostile] })).toBe('<span>kept</span>');
+    });
+
     it('numbers several glosses, and escapes plain text', () => {
         expect(senseHtml({ glosses: ['to go', { type: 'text', text: 'a <b> & "c"\nd' }] })).toBe(
             '<ol><li>to go</li><li>a &lt;b&gt; &amp; &quot;c&quot;<br>d</li></ol>'

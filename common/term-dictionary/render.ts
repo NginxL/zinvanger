@@ -87,20 +87,13 @@ export const glossNodes = (gloss: DefinitionGloss, glossesOnly = false): SafeNod
           : sanitize(gloss.content, 0, glossesOnly);
 
 /** A meaning's glosses: one renders as is, several as a numbered list. */
-export const senseNodes = ({ glosses }: Pick<SenseGroup, 'glosses'>, glossesOnly = false): SafeNode[] =>
-    glosses.length === 1
-        ? glossNodes(glosses[0], glossesOnly)
-        : [
-              {
-                  tag: 'ol',
-                  attributes: {},
-                  children: glosses.map((gloss) => ({
-                      tag: 'li',
-                      attributes: {},
-                      children: glossNodes(gloss, glossesOnly),
-                  })),
-              },
-          ];
+export const senseNodes = ({ glosses }: Pick<SenseGroup, 'glosses'>, glossesOnly = false): SafeNode[] => {
+    const items = glosses.map((gloss) => glossNodes(gloss, glossesOnly)).filter((nodes) => nodes.length > 0);
+    if (items.length < 2) return items[0] ?? [];
+    return [
+        { tag: 'ol', attributes: {}, children: items.map((children) => ({ tag: 'li', attributes: {}, children })) },
+    ];
+};
 
 const escapeHtml = (text: string) =>
     text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);

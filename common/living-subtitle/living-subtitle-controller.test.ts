@@ -166,6 +166,73 @@ describe('distinctLemma', () => {
     });
 });
 
+describe('minedDefinition', () => {
+    const found = (senses: SenseGroup[], included?: { candidate: number; sense: number }[]) =>
+        minedDefinition({
+            status: 'success',
+            lookup: { kind: 'found', candidates: [{ form: 'leeft', span: { start: 0, end: 5 }, lemmas: [], senses }] },
+            selected: { candidate: 0, sense: 0 },
+            included,
+        });
+    const wtyLeven = {
+        ...sense('leven', '', 'leeft'),
+        glosses: [
+            {
+                type: 'structured-content' as const,
+                content: [
+                    { tag: 'div', data: { content: 'preamble' }, content: { tag: 'details', content: 'Etymology' } },
+                    {
+                        tag: 'ol',
+                        data: { content: 'glosses' },
+                        content: { tag: 'li', content: ['to live', { tag: 'details', content: 'Ze leeft.' }] },
+                    },
+                    { tag: 'div', data: { content: 'backlink' }, content: 'Wiktionary | Kaikki' },
+                ],
+            },
+        ],
+    };
+
+    it('mines only the meaning of a WTY entry, led by the lemma the clicked inflection came through', () => {
+        expect(found([wtyLeven])).toBe('<i>leven</i><br>to live');
+    });
+
+    it('leads with no lemma when the clicked form has its own meaning', () => {
+        expect(found([sense('leeft', 'lives')])).toBe('lives');
+    });
+
+    it('escapes the lemma and labels several included meanings with their dictionaries', () => {
+        const odd = { ...sense('<b>leven</b>', 'to live', 'leeft'), dictionary: 'wty & co' };
+        expect(
+            found(
+                [odd, sense('leeft', 'lives')],
+                [
+                    { candidate: 0, sense: 0 },
+                    { candidate: 0, sense: 1 },
+                ]
+            )
+        ).toBe(
+            '<div><b>wty &amp; co</b><br><i>&lt;b&gt;leven&lt;/b&gt;</i><br>to live</div>' +
+                '<div><b>nl-nl</b><br>lives</div>'
+        );
+    });
+
+    it('mines nothing, not a bare lemma, when no meaning is left', () => {
+        const onlyExamples = {
+            ...sense('leven', '', 'leeft'),
+            glosses: [{ type: 'structured-content' as const, content: { tag: 'details', content: 'Ze leeft.' } }],
+        };
+        expect(found([onlyExamples])).toBeUndefined();
+        expect(
+            minedDefinition({
+                status: 'success',
+                lookup: { kind: 'miss', word: 'xyz' },
+                selected: { candidate: 0, sense: 0 },
+            })
+        ).toBeUndefined();
+        expect(minedDefinition({ status: 'pending' })).toBeUndefined();
+    });
+});
+
 describe('LivingSubtitleController', () => {
     it('hover shows a target without pausing; capture pauses and freezes it', () => {
         const { controller, actions, state } = setup();
