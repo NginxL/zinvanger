@@ -38,14 +38,37 @@ const maxDepth = 32;
 
 const isSafeTag = (tag: unknown): tag is SafeTag => typeof tag === 'string' && Object.hasOwn(allowed, tag);
 
-/** Untrusted structured content as nodes of allowed elements; every renderer renders only these. */
-export function sanitize(content: unknown, depth = 0): SafeNode[] {
+// WTY's extras around the meanings: grammar and etymology (preamble), labels such as "count" (tags), the source footer.
+const extraContent = new Set(['preamble', 'tags', 'backlink', 'attribution']);
+
+/**
+ * Untrusted structured content as nodes of allowed elements; every renderer renders only these. `glossesOnly` keeps just
+ * the meanings: it drops `details` (examples, grammar, etymology), the extras above and the elements they leave empty.
+ */
+export function sanitize(content: unknown, depth = 0, glossesOnly = false): SafeNode[] {
     if (typeof content === 'string') return [content];
-    if (Array.isArray(content)) return content.flatMap((child) => sanitize(child, depth));
+    if (Array.isArray(content)) return content.flatMap((child) => sanitize(child, depth, glossesOnly));
     if (depth >= maxDepth || typeof content !== 'object' || content === null) return [];
-    const { tag, content: children } = content as { tag?: unknown; content?: unknown };
-    if (typeof tag === 'string' && textOnly.has(tag)) return sanitize(children, depth + 1);
+    const { tag, content: children, data } = content as { tag?: unknown; content?: unknown; data?: unknown };
+    if (typeof tag === 'string' && textOnly.has(tag)) return sanitize(children, depth + 1, glossesOnly);
     if (!isSafeTag(tag)) return [];
+    if (glossesOnly) {
+        const dataContent = (data as { content?: unknown } | undefined)?.content;
+        if (tag === 'details' || (typeof dataContent === 'string' && extraContent.has(dataContent))) return [];
+    }
+    const kept = sanitize(children, depth + 1, glossesOnly);
+    if (glossesOnly) {
+        if (tag !== 'br' && kept.length === 0) return [];
+        // A one-item list is just the meaning.
+        if (
+            (tag === 'ol' || tag === 'ul') &&
+            kept.length === 1 &&
+            typeof kept[0] !== 'string' &&
+            kept[0].tag === 'li'
+        ) {
+            return kept[0].children;
+        }
+    }
     const attributes: Record<string, number> = {};
     for (const name of allowed[tag]) {
         const value = (content as Record<string, unknown>)[name];
@@ -53,21 +76,29 @@ export function sanitize(content: unknown, depth = 0): SafeNode[] {
             attributes[name] = value as number;
         }
     }
-    return [{ tag, attributes, children: sanitize(children, depth + 1) }];
+    return [{ tag, attributes, children: kept }];
 }
 
-export const glossNodes = (gloss: DefinitionGloss): SafeNode[] =>
-    typeof gloss === 'string' ? [gloss] : gloss.type === 'text' ? [gloss.text] : sanitize(gloss.content);
+export const glossNodes = (gloss: DefinitionGloss, glossesOnly = false): SafeNode[] =>
+    typeof gloss === 'string'
+        ? [gloss]
+        : gloss.type === 'text'
+          ? [gloss.text]
+          : sanitize(gloss.content, 0, glossesOnly);
 
 /** A meaning's glosses: one renders as is, several as a numbered list. */
-export const senseNodes = ({ glosses }: Pick<SenseGroup, 'glosses'>): SafeNode[] =>
+export const senseNodes = ({ glosses }: Pick<SenseGroup, 'glosses'>, glossesOnly = false): SafeNode[] =>
     glosses.length === 1
-        ? glossNodes(glosses[0])
+        ? glossNodes(glosses[0], glossesOnly)
         : [
               {
                   tag: 'ol',
                   attributes: {},
-                  children: glosses.map((gloss) => ({ tag: 'li', attributes: {}, children: glossNodes(gloss) })),
+                  children: glosses.map((gloss) => ({
+                      tag: 'li',
+                      attributes: {},
+                      children: glossNodes(gloss, glossesOnly),
+                  })),
               },
           ];
 
@@ -88,3 +119,6 @@ export function nodesToHtml(nodes: readonly SafeNode[]): string {
 
 /** The meaning as Anki field HTML. */
 export const senseHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(senseNodes(sense));
+
+/** Only the meaning as Anki field HTML, for mining: no examples, grammar, etymology or source links. */
+export const glossesHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(senseNodes(sense, true));

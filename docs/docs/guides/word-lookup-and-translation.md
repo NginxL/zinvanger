@@ -10,7 +10,7 @@ On desktop, click a word in the first subtitle track. Playback pauses, the word 
 
 This also works for local video in the web app's own player, with or without the extension. The web app uses the chosen provider and mines the card the same way as its other mining shortcuts.
 
-**Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. The clicked word goes to the Anki card's word field, and the included meanings to the definition field.
+**Mine** mines exactly this sentence, without joining neighboring lines, using your usual audio padding and click-to-mine action. The clicked word goes to the Anki card's word field, and the included meanings to the definition field. The definition gets only the meanings, without examples, grammar, etymology or source links, and starts with the dictionary form when you clicked an inflected word, such as _gaan_ for _ging_.
 
 The dictionary links an inflected form to its base form, so the card shows the base form's meaning: _hadden_ shows the meaning of _hebben_ (to have).
 

@@ -5,7 +5,7 @@ import type { Yomitan } from '@project/common/yomitan';
 import type { Candidate, LookupResult, SenseGroup, SenseSelection, Span } from '@project/common/term-dictionary';
 import type { AsbplayerSettings } from '@project/common/settings';
 import { splitWords } from '@project/common/term-dictionary/lookup';
-import { nodesToHtml, senseHtml } from '@project/common/term-dictionary/render';
+import { glossesHtml, nodesToHtml } from '@project/common/term-dictionary/render';
 
 export interface LivingSubtitleTarget {
     readonly video: string;
@@ -96,15 +96,21 @@ export const knownLemmas = (definition: LivingSubtitleDefinitionResult): readonl
     return selected.sense.via === undefined ? selected.candidate.lemmas : [selected.sense.headword];
 };
 
+/** A meaning's glosses, led by its lemma when the clicked form is an inflection of it. */
+const minedMeaning = (sense: SenseGroup) => {
+    const glosses = glossesHtml(sense);
+    return sense.via === undefined || !glosses ? glosses : `<i>${nodesToHtml([sense.headword])}</i><br>${glosses}`;
+};
+
 /** The included meanings as Anki field HTML, built from allowed elements and escaped dictionary names. */
 export const minedDefinition = (definition: LivingSubtitleDefinitionResult): string | undefined => {
     if (definition.status !== 'success' || definition.lookup.kind !== 'found') return undefined;
     const { candidates } = definition.lookup;
     const meanings = includedSenses(definition).map(({ candidate, sense }) => candidates[candidate].senses[sense]);
-    if (meanings.length === 1) return senseHtml(meanings[0]) || undefined;
+    if (meanings.length === 1) return minedMeaning(meanings[0]) || undefined;
     return (
         meanings
-            .map((sense) => `<div><b>${nodesToHtml([sense.dictionary])}</b><br>${senseHtml(sense)}</div>`)
+            .map((sense) => `<div><b>${nodesToHtml([sense.dictionary])}</b><br>${minedMeaning(sense)}</div>`)
             .join('') || undefined
     );
 };

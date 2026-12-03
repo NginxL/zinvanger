@@ -1,4 +1,4 @@
-import { nodesToHtml, sanitize, senseHtml } from '@project/common/term-dictionary/render';
+import { glossesHtml, nodesToHtml, sanitize, senseHtml } from '@project/common/term-dictionary/render';
 
 // The shape WTY uses: a sense list, then examples and attribution inside `details`.
 const wty = {
@@ -27,6 +27,37 @@ describe('structured-content renderer', () => {
             '<ol><li>duidt bevestiging aan</li></ol>' +
                 '<details><summary>1 voorbeeld</summary><div>Heeft hij dat gezegd? Ja.</div></details>' +
                 '<div>Wiktionary, CC BY-SA</div>'
+        );
+    });
+
+    it('mines only the meanings: no preamble, examples or footer, and a one-item list is unwrapped', () => {
+        expect(glossesHtml({ glosses: [wty] })).toBe('duidt bevestiging aan');
+        const leven = {
+            type: 'structured-content' as const,
+            content: {
+                tag: 'div',
+                content: [
+                    { tag: 'div', data: { content: 'preamble' }, content: [{ tag: 'details', content: 'Etymology' }] },
+                    {
+                        tag: 'ol',
+                        data: { content: 'glosses' },
+                        content: [
+                            {
+                                tag: 'li',
+                                content: {
+                                    tag: 'div',
+                                    content: ['to live', { tag: 'details', content: 'Ik wil leven' }],
+                                },
+                            },
+                            { tag: 'li', content: { tag: 'div', content: ['to be alive'] } },
+                        ],
+                    },
+                    { tag: 'div', data: { content: 'backlink' }, content: [{ tag: 'a', content: 'Wiktionary' }] },
+                ],
+            },
+        };
+        expect(glossesHtml({ glosses: [leven] })).toBe(
+            '<div><ol><li><div>to live</div></li><li><div>to be alive</div></li></ol></div>'
         );
     });
 

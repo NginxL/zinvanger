@@ -346,7 +346,7 @@ describe('LivingSubtitleController', () => {
             void controller.markKnown();
             expect(knowns[0]).toMatchObject({ word: 'beter', lemmas: ['goed'] });
             void controller.mine();
-            expect(minedDefinition(mines[0].state.definition)).toBe('good');
+            expect(minedDefinition(mines[0].state.definition)).toBe('<i>goed</i><br>good'); // the lemma of an inflection leads
             expect(mines[0].state.word?.text).toBe('beter'); // the surface word, whatever meaning wins
         });
 
@@ -357,11 +357,11 @@ describe('LivingSubtitleController', () => {
             expect(knowns[0]).toMatchObject({ word: 'beter', lemmas: ['beter'] });
             void controller.mine();
             expect(minedDefinition(mines[0].state.definition)).toBe(
-                '<div><b>nl-nl</b><br>better</div><div><b>nl-en &lt;test&gt;</b><br>good</div>'
+                '<div><b>nl-nl</b><br>better</div><div><b>nl-en &lt;test&gt;</b><br><i>goed</i><br>good</div>'
             );
 
             controller.toggleIncludedSense(0, 0);
-            expect(minedDefinition(state().definition)).toBe('good');
+            expect(minedDefinition(state().definition)).toBe('<i>goed</i><br>good');
             expect(minedDefinition(mines[0].state.definition)).toContain('better');
             controller.toggleIncludedSense(0, 1);
             expect(minedDefinition(state().definition)).toBeUndefined();
