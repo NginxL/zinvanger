@@ -232,6 +232,41 @@ describe('TermDictionary lookup', () => {
         expect(forms(await click(dictionary, 'Het is z’n schuld.', 'z’n'))).toEqual(["z'n"]);
     });
 
+    it('offers a verb split around other words first, pairing the click with the last word of its clause', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [
+                    row('opzoeken', ['raadplegen']),
+                    row('zoek op', [to('opzoeken')]),
+                    row('zoek', [to('zoeken')]),
+                    row('zoeken', ['proberen te vinden']),
+                    row('ga op', [to('opgaan')]),
+                    row('opgaan', ['omhoog gaan']),
+                    row('ga', ['gaan']),
+                ],
+            })
+        );
+        const top = async (cue: string, word: string) => {
+            const result = await click(dictionary, cue, word, ['nl-nl']);
+            if (result.kind !== 'found') return result;
+            const best = result.candidates[result.bestMatches![0].candidate];
+            return { forms: forms(result), best: best.form, known: best.lemmas, span: best.span };
+        };
+        expect(await top('Ik zoek het woord op.', 'zoek')).toEqual({
+            forms: ['zoek op', 'zoek'],
+            best: 'zoek op',
+            known: ['opzoeken'],
+            span: { start: 3, end: 7 },
+        });
+        expect(await top('Zoek het op!', 'Zoek')).toMatchObject({ best: 'zoek op', known: ['opzoeken'] });
+        expect(await top('Ik zoek op.', 'zoek')).toMatchObject({ best: 'zoek op', span: { start: 3, end: 10 } });
+        // Not at the clause end: `op` is a preposition here.
+        expect(await top('Ik ga op vakantie.', 'ga')).toMatchObject({ forms: ['ga', 'ga op'], best: 'ga' });
+        expect(await top('Ik zoek het, op zolder.', 'zoek')).toMatchObject({ forms: ['zoek'] });
+    });
+
     it('offers phrases covering the click: defined phrases first, redirect-only phrases last', async () => {
         const dictionary = await importBoth();
         expect(summary(await click(dictionary, 'Ik ben op zoek naar haar.', 'zoek'))).toEqual([
@@ -337,8 +372,9 @@ describe('TermDictionary lookup', () => {
             await lookup(source, { cue, span: { start, end: start + 4 }, dictionaries: ['nl-nl'] });
             return { keys: terms.length, longest: Math.max(...terms.map((t) => t.split(' ').length)) };
         };
-        expect(await requested(3)).toEqual({ keys: 6, longest: 3 });
-        expect(await requested(40)).toEqual({ keys: 136, longest: 16 });
+        // One more key each: the clicked word with the last word of the cue, for a split verb.
+        expect(await requested(3)).toEqual({ keys: 7, longest: 3 });
+        expect(await requested(40)).toEqual({ keys: 137, longest: 16 });
     });
 
     it('offers long phrases, unifies apostrophes, and skips glosses without text', async () => {

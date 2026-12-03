@@ -132,11 +132,23 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         }
     }
 
+    // A separable verb split by other words, such as `zoek … op` for opzoeken: the clicked word with the last word of
+    // its clause, as dictionaries list the split forms (`zoek op`). Only the clause end, so `ga op vakantie` stays `ga`.
+    let last = ci;
+    while (last + 1 < words.length && joinsPrevious(last + 1)) last++;
+    const particle = normalizeTerm(words[last].text);
+    // Adjacent, the pair is highlighted whole, as a phrase is.
+    const splitSpan = { start: clicked.start, end: last === ci + 1 ? words[last].end : clicked.end };
+    const splitForms: Form[] =
+        last === ci || maxWords < 2
+            ? []
+            : wordForms.map(({ form }) => ({ form: `${form} ${particle}`, span: splitSpan }));
+
     const order = new Map(dictionaries.map((title, i) => [title, i]));
     const rowsOf = await readWithTargets(
         source,
         order,
-        [...wordForms, ...phrases].map((f) => f.form)
+        [...wordForms, ...phrases, ...splitForms].map((f) => f.form)
     );
     const resolve = ({ form, span }: Form): Candidate => ({ form, span, ...resolveForm(form, rowsOf, order) });
 
@@ -154,9 +166,15 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         (a, b) =>
             b.words - a.words || best.get(spanOf(a))! - best.get(spanOf(b))! || a.start - b.start || a.exact - b.exact
     );
-    const seen = new Set<string>();
+    // Only a form that just points to its verb: a pair with meanings of its own, like `'s avonds`, ranks as a phrase.
+    const split = splitForms
+        .filter(({ form }) => !hasDefinitions(rowsOf(form)))
+        .map(resolve)
+        .find((c) => c.senses.length > 0);
+    const seen = new Set<string>(split ? [split.form] : []);
     const ranked = resolved.filter((p) => !seen.has(p.form) && seen.add(p.form));
     const candidates = [
+        ...(split ? [split] : []),
         ...ranked.filter((p) => p.own).map((p) => p.candidate),
         ...wordForms.map(resolve).filter((c) => c.senses.length > 0),
         ...ranked.filter((p) => !p.own).map((p) => p.candidate),
@@ -175,7 +193,7 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         const position = phraseOrder.get(form) ?? Infinity;
         senses.forEach(({ dictionary, via }, sense) => {
             // A phrase can have a direct entry in one dictionary and only a redirect in another.
-            const tier = position === Infinity ? 1 : via === undefined ? 0 : 2;
+            const tier = form === split?.form ? -1 : position === Infinity ? 1 : via === undefined ? 0 : 2;
             const previous = bestByDictionary.get(dictionary);
             if (!previous || tier < previous.tier || (tier === previous.tier && position < previous.position)) {
                 bestByDictionary.set(dictionary, { tier, position, selection: { candidate, sense } });
