@@ -20,7 +20,8 @@ import {
 } from '@project/common/settings';
 import { effectiveSettings } from '@project/common/settings/settings-recipes';
 import type { WaniKaniAssignment, WaniKaniSpacedRepetitionSystem, WaniKaniSubject } from '@project/common/wanikani';
-import type { Yomitan } from '@project/common/yomitan';
+import type { WordAnalyzer } from '@project/common/term-dictionary/analyzer';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import Dexie from 'dexie';
 import { buildAnkiCachePipeline, buildWaniKaniCachePipeline } from '@project/common/dictionary-db';
 import type { CardInfo } from '@project/common/anki';
@@ -186,7 +187,7 @@ class DictionaryDatabase extends Dexie {
 
 export interface TrackStateForDB {
     dt: DictionaryTrack;
-    yomitan: Yomitan;
+    yomitan: WordAnalyzer;
 }
 
 export interface WaniKaniTokenStatusInfo {
@@ -282,10 +283,13 @@ export interface DictionaryRecordDeleteResult {
 export class DictionaryDB {
     private readonly db: DictionaryDatabase;
     private readonly settingsProvider: SettingsProvider;
+    private readonly termDictionaries?: TermDictionaryClient;
 
-    constructor(settingsProvider: SettingsProvider) {
+    /** `termDictionaries` analyzes built-in tracks' Anki fields; without it their cache build fails. */
+    constructor(settingsProvider: SettingsProvider, termDictionaries?: TermDictionaryClient) {
         this.db = new DictionaryDatabase();
         this.settingsProvider = settingsProvider;
+        this.termDictionaries = termDictionaries;
     }
 
     async buildAnkiCache(
@@ -293,7 +297,13 @@ export class DictionaryDB {
         statusUpdates: (state: DictionaryBuildAnkiCacheState) => void
     ): Promise<void> {
         const settings = effectiveSettings(await this.settingsProvider.getAllForProfile(inputProfile));
-        return buildAnkiCachePipeline(this.db, this._getProfile(inputProfile), settings, statusUpdates);
+        return buildAnkiCachePipeline(
+            this.db,
+            this._getProfile(inputProfile),
+            settings,
+            statusUpdates,
+            this.termDictionaries
+        );
     }
 
     async buildWaniKaniCache(

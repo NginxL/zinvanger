@@ -20,6 +20,8 @@ import {
     TokenStatus,
 } from '@project/common/settings';
 import { Yomitan } from '@project/common/yomitan';
+import { wordAnalyzerFor } from '@project/common/term-dictionary/analyzer';
+import type { TermDictionaryClient } from '@project/common/term-dictionary/client';
 import { v4 as uuidv4 } from 'uuid';
 import { completeAnkiCacheBuild } from '@project/common/dictionary-db/dictionary-db-anki-meta';
 import type {
@@ -59,7 +61,8 @@ export async function buildAnkiCachePipeline(
     db: _DictionaryDatabase,
     profile: string,
     settings: AsbplayerSettings,
-    statusUpdates: (state: DictionaryBuildAnkiCacheState) => void
+    statusUpdates: (state: DictionaryBuildAnkiCacheState) => void,
+    termDictionaries?: TermDictionaryClient
 ): Promise<void> {
     const modifiedTokens = new Set<string>();
 
@@ -131,7 +134,7 @@ export async function buildAnkiCachePipeline(
                 tracksToClear.push(track); // Explicitly clear tracks with no Anki fields
                 continue;
             }
-            const yomitan = new Yomitan(dt);
+            const yomitan = wordAnalyzerFor(dt, termDictionaries, () => new Yomitan(dt));
             try {
                 await yomitan.version();
             } catch (e) {
