@@ -1,4 +1,4 @@
-import { nodesToHtml, sanitize, senseHtml } from '@project/common/term-dictionary/render';
+import { glossesHtml, nodesToHtml, sanitize, senseHtml } from '@project/common/term-dictionary/render';
 
 // The shape WTY uses: a sense list, then examples and attribution inside `details`.
 const wty = {
@@ -28,6 +28,81 @@ describe('structured-content renderer', () => {
                 '<details><summary>1 voorbeeld</summary><div>Heeft hij dat gezegd? Ja.</div></details>' +
                 '<div>Wiktionary, CC BY-SA</div>'
         );
+    });
+
+    it('mines only the meanings: no preamble, examples or footer, and a one-item list is unwrapped', () => {
+        expect(glossesHtml({ glosses: [wty] })).toBe('duidt bevestiging aan');
+        const leven = {
+            type: 'structured-content' as const,
+            content: {
+                tag: 'div',
+                content: [
+                    { tag: 'div', data: { content: 'preamble' }, content: [{ tag: 'details', content: 'Etymology' }] },
+                    {
+                        tag: 'ol',
+                        data: { content: 'glosses' },
+                        content: [
+                            {
+                                tag: 'li',
+                                content: {
+                                    tag: 'div',
+                                    content: ['to live', { tag: 'details', content: 'Ik wil leven' }],
+                                },
+                            },
+                            { tag: 'li', content: { tag: 'div', content: ['to be alive'] } },
+                        ],
+                    },
+                    { tag: 'div', data: { content: 'backlink' }, content: [{ tag: 'a', content: 'Wiktionary' }] },
+                ],
+            },
+        };
+        expect(glossesHtml({ glosses: [leven] })).toBe(
+            '<div><ol><li><div>to live</div></li><li><div>to be alive</div></li></ol></div>'
+        );
+    });
+
+    it('mines WTY labels and attribution away, but keeps line breaks and sibling text', () => {
+        const labelled = {
+            type: 'structured-content' as const,
+            content: [
+                { tag: 'span', data: { content: 'tags' }, content: [{ tag: 'span', content: 'uncount' }] },
+                'health',
+                { tag: 'br' },
+                'hit points',
+                { tag: 'div', data: { content: 'attribution' }, content: 'CC BY-SA' },
+            ],
+        };
+        expect(glossesHtml({ glosses: [labelled] })).toBe('health<br>hit points');
+        expect(senseHtml({ glosses: [labelled] })).toContain('uncount'); // the word card keeps the labels
+    });
+
+    it('keeps a one-item list that holds more than its item, and unwraps a one-item bullet list', () => {
+        const list = (tag: string, content: unknown[]) => ({
+            type: 'structured-content' as const,
+            content: { tag, content },
+        });
+        expect(glossesHtml({ glosses: [list('ul', [{ tag: 'li', content: 'to walk' }])] })).toBe('to walk');
+        expect(glossesHtml({ glosses: [list('ol', [{ tag: 'li', content: 'to walk' }, 'note'])] })).toBe(
+            '<ol><li>to walk</li>note</ol>'
+        );
+    });
+
+    it('mines nothing from a gloss that is only extras, and numbers several mined glosses', () => {
+        const onlyExtras = { type: 'structured-content' as const, content: { tag: 'details', content: 'Etymology' } };
+        expect(glossesHtml({ glosses: [onlyExtras] })).toBe('');
+        expect(glossesHtml({ glosses: ['to go', onlyExtras] })).toBe('to go');
+        expect(glossesHtml({ glosses: ['to go', wty] })).toBe('<ol><li>to go</li><li>duidt bevestiging aan</li></ol>');
+    });
+
+    it('still drops hostile content when mining', () => {
+        const hostile = {
+            type: 'structured-content' as const,
+            content: [
+                { tag: 'script', content: 'alert(1)' },
+                { tag: 'span', onclick: 'alert(1)', content: 'kept' },
+            ],
+        };
+        expect(glossesHtml({ glosses: [hostile] })).toBe('<span>kept</span>');
     });
 
     it('numbers several glosses, and escapes plain text', () => {
