@@ -18,7 +18,9 @@ Close the card with **×** or Escape. Resuming or seeking closes it too.
 
 For built-in word lookup, open **Word lookup** in settings, choose **Built-in**, and set the subtitle language. Import one or more Yomitan dictionary ZIPs in the same section. If you select several ZIPs, the app imports them one at a time.
 
-The card shows the best match from each dictionary first. Choose **All meanings** to see other matches. Use **Add** or **Remove** to pick meanings for an Anki card, and **Show selected** to review them before mining. Mining several meanings labels each one with its dictionary. The card highlights the selected meaning and shows its dictionary below the word. The word, **Known**, and **Mine** stay visible while you scroll through the meanings.
+The card starts with one suggested meaning. It uses matching phrases and words shared by the subtitle and the dictionary's definitions or examples. When the subtitle provides no matching words, the card uses the ranked dictionary entry's first meaning. Choose **All meanings** to see alternatives. To show grammar labels and etymology from supported dictionaries, enable **Show grammar and etymology in word cards** under **Word lookup**.
+
+Use **Add** or **Remove** to pick meanings for an Anki card, and **Show selected** to review them before mining. Mining several meanings labels each one with its dictionary. The card highlights the selected meaning and shows its dictionary below the word. The word, **Known**, and **Mine** stay visible while you scroll through the meanings.
 
 When using Yomitan as the provider, word meanings need a [Yomitan URL](annotation.md) on subtitle track 1 and a Dutch dictionary in Yomitan, such as a Dutch Wiktionary dictionary from [wiktionary-to-yomitan](https://yomidevs.github.io/wiktionary-to-yomitan/download/). Yomitan has no Dutch deinflection, so an inflected form is found only when the dictionary lists it. Without Yomitan, the card shows an error with **Retry**, and **Mine** keeps working.
 

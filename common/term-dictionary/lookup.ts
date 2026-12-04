@@ -1,5 +1,6 @@
 import { isRedirect, normalizeTerm } from '@project/common/term-dictionary/format';
 import type { TermEntry, TermGloss, TermRedirect } from '@project/common/term-dictionary/format';
+import { contextText, splitGloss } from '@project/common/term-dictionary/gloss-content';
 import { glossText } from '@project/common/term-dictionary/render';
 
 export interface TermRow extends TermEntry {
@@ -60,7 +61,7 @@ export type LookupResult =
     | {
           readonly kind: 'found';
           readonly candidates: readonly Candidate[];
-          /** One match per dictionary, in the learner's dictionary order. */
+          /** The suggested meaning for the clicked word or phrase. */
           readonly bestMatches?: readonly SenseSelection[];
       }
     | { readonly kind: 'miss'; readonly word: string };
@@ -150,7 +151,14 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
         order,
         [...wordForms, ...phrases, ...splitForms].map((f) => f.form)
     );
-    const resolve = ({ form, span }: Form): Candidate => ({ form, span, ...resolveForm(form, rowsOf, order) });
+    // The word card offers each meaning on its own; bulk analysis keeps a row's glosses whole.
+    const resolve = ({ form, span }: Form): Candidate => {
+        const { lemmas, senses } = resolveForm(form, rowsOf, order);
+        const meanings = senses.flatMap((sense) =>
+            sense.glosses.flatMap(splitGloss).map((g) => ({ ...sense, glosses: [g] }))
+        );
+        return { form, span, lemmas, senses: meanings };
+    };
 
     const resolved = phrases.flatMap((phrase) => {
         const candidate = resolve(phrase);
@@ -181,29 +189,32 @@ export async function lookup(source: TermSource, { cue, span, dictionaries }: Lo
     ];
     if (candidates.length === 0) return { kind: 'miss', word: clicked.text };
 
-    // Compare phrases within one dictionary by length and position, independent of other dictionaries' matches.
-    const phraseOrder = new Map(
-        ranked
-            .slice()
-            .sort((a, b) => b.words - a.words || a.start - b.start || a.exact - b.exact)
-            .map(({ form }, index) => [form, index])
-    );
-    const bestByDictionary = new Map<string, { tier: number; position: number; selection: SenseSelection }>();
-    candidates.forEach(({ form, senses }, candidate) => {
-        const position = phraseOrder.get(form) ?? Infinity;
-        senses.forEach(({ dictionary, via }, sense) => {
-            // A phrase can have a direct entry in one dictionary and only a redirect in another.
-            const tier = form === split?.form ? -1 : position === Infinity ? 1 : via === undefined ? 0 : 2;
-            const previous = bestByDictionary.get(dictionary);
-            if (!previous || tier < previous.tier || (tier === previous.tier && position < previous.position)) {
-                bestByDictionary.set(dictionary, { tier, position, selection: { candidate, sense } });
+    // The top candidate is the longest defined phrase, a split verb or the word; the cue picks its meaning.
+    const [top] = candidates;
+    const termWords = (text: string) => splitWords(text).map((w) => normalizeTerm(w.text.toLowerCase()));
+    const matched = new Set(termWords(top.form));
+    const clauseBreak = /[.!?;\n]/;
+    const before = cue.slice(0, clicked.start).split(clauseBreak).at(-1) ?? '';
+    const after = cue.slice(clicked.start).split(clauseBreak, 1)[0];
+    const context = new Set(termWords(before + after).filter((w) => w.length >= 4 && !matched.has(w)));
+    const overlap = (text: string) => termWords(text).filter((w) => context.has(w));
+    let sense = 0;
+    let bestScore = 0;
+    if (context.size > 0 && top.senses.length > 1) {
+        top.senses.forEach(({ glosses }, index) => {
+            const { definition, examples } = contextText(glosses[0]);
+            const terms = new Set(overlap(definition));
+            const score = examples.reduce(
+                (best, example) => Math.max(best, new Set([...terms, ...overlap(example)]).size),
+                terms.size
+            );
+            if (score > bestScore) {
+                sense = index;
+                bestScore = score;
             }
         });
-    });
-    const bestMatches = dictionaries.flatMap((dictionary) => {
-        const entry = bestByDictionary.get(dictionary);
-        return entry ? [entry.selection] : [];
-    });
+    }
+    const bestMatches = [{ candidate: 0, sense }];
     return { kind: 'found', candidates, bestMatches };
 }
 

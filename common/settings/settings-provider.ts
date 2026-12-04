@@ -286,6 +286,7 @@ export const defaultSettings: AsbplayerSettings = {
     lastSelectedAnkiExportMode: 'default',
     dictionaryTracks: defaultDictionaryTracks,
     termDictionaries: [],
+    showDictionaryDetails: false,
 };
 
 export interface AnkiFieldUiModel {

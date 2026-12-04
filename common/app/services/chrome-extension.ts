@@ -304,14 +304,17 @@ export default class ChromeExtension {
     }
 
     /** The extension's imported dictionaries. Imports stay in the extension: a ZIP is too large to relay. */
-    readonly termDictionaries: TermDictionaryClient = {
-        location: 'extension',
-        list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
-        lookup: ({ cue, span, language }) =>
-            this._termDictionaryRequest({ command: 'term-dictionary-lookup', cue, span, language }),
-        analyze: ({ words, language }) =>
-            this._termDictionaryRequest({ command: 'term-dictionary-analyze', words, language }),
-    };
+    get termDictionaries(): TermDictionaryClient {
+        return {
+            location: 'extension',
+            supportsDictionaryDetails: this.installed && gte(this.version, '1.28.0'),
+            list: () => this._termDictionaryRequest({ command: 'term-dictionary-list' }),
+            lookup: ({ cue, span, language }) =>
+                this._termDictionaryRequest({ command: 'term-dictionary-lookup', cue, span, language }),
+            analyze: ({ words, language }) =>
+                this._termDictionaryRequest({ command: 'term-dictionary-analyze', words, language }),
+        };
+    }
 
     private async _termDictionaryRequest<T>(
         message:

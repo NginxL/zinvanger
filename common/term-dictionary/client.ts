@@ -23,6 +23,8 @@ export interface BuiltInAnalyzeRequest {
 export interface TermDictionaryClient {
     /** Where imports live, so settings can say which store a dictionary is in. */
     readonly location: 'app' | 'extension';
+    /** False for extension versions that cannot persist the detail preference. */
+    readonly supportsDictionaryDetails?: boolean;
     list(): Promise<DictionaryEntry[]>;
     /** A miss is a result; rejects with a `livingSubtitle.error` key. */
     lookup(request: BuiltInLookupRequest): Promise<LookupResult>;

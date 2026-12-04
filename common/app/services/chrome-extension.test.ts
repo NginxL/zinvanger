@@ -1,6 +1,19 @@
 import ChromeExtension from '@project/common/app/services/chrome-extension';
 import { AppExtensionDictionaryStorage } from '@project/common/app/services/app-extension-dictionary-storage';
 
+it.each([
+    ['1.27.0', false],
+    ['1.28.0', true],
+])('gates the dictionary details setting for extension %s', (version, supported) => {
+    const extension = new ChromeExtension(version);
+    try {
+        expect(extension.supportsBuiltInDictionaries).toBe(true);
+        expect(extension.termDictionaries.supportsDictionaryDetails).toBe(supported);
+    } finally {
+        extension.unbind();
+    }
+});
+
 describe('i+1 extension compatibility', () => {
     it.each([
         ['1.25.9', false],

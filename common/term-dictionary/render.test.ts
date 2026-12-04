@@ -1,4 +1,4 @@
-import { glossesHtml, nodesToHtml, sanitize, senseHtml } from '@project/common/term-dictionary/render';
+import { glossesHtml, nodesToHtml, sanitize, senseHtml, senseNodes } from '@project/common/term-dictionary/render';
 
 // The shape WTY uses: a sense list, then examples and attribution inside `details`.
 const wty = {
@@ -74,6 +74,77 @@ describe('structured-content renderer', () => {
         };
         expect(glossesHtml({ glosses: [labelled] })).toBe('health<br>hit points');
         expect(senseHtml({ glosses: [labelled] })).toContain('uncount'); // the word card keeps the labels
+    });
+
+    it('hides grammar, etymology and grammatical labels in brief, but keeps context labels and examples', () => {
+        const tag = (category: string, title: string) => ({
+            tag: 'span',
+            title,
+            data: { content: 'tag', category },
+            content: title,
+        });
+        const zaak = {
+            type: 'structured-content' as const,
+            content: {
+                tag: 'div',
+                content: [
+                    {
+                        tag: 'div',
+                        data: { content: 'preamble' },
+                        content: [
+                            {
+                                tag: 'details',
+                                data: { content: 'details-entry-Grammar' },
+                                content: 'zaak f (plural zaken)',
+                            },
+                            {
+                                tag: 'details',
+                                data: { content: 'details-entry-Etymology' },
+                                content: 'From Middle Dutch',
+                            },
+                        ],
+                    },
+                    {
+                        tag: 'ol',
+                        data: { content: 'glosses' },
+                        content: [
+                            {
+                                tag: 'li',
+                                content: [
+                                    {
+                                        tag: 'div',
+                                        data: { content: 'tags' },
+                                        content: [tag('register', 'informal'), tag('topic', 'economics')],
+                                    },
+                                    {
+                                        tag: 'div',
+                                        data: { content: 'tags' },
+                                        content: [tag('grammar', 'countable'), tag('morphology', 'diminutive')],
+                                    },
+                                    'shop',
+                                    {
+                                        tag: 'details',
+                                        data: { content: 'details-entry-examples' },
+                                        content: 'Een zaak.',
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+        };
+        const brief = nodesToHtml(senseNodes({ glosses: [zaak] }, 'brief'));
+        expect(brief).toContain('informal');
+        expect(brief).toContain('economics');
+        expect(brief).toContain('shop');
+        expect(brief).toContain('Een zaak.');
+        expect(brief).not.toContain('countable');
+        expect(brief).not.toContain('diminutive');
+        expect(brief).not.toContain('plural');
+        expect(brief).not.toContain('Middle Dutch');
+        expect(senseHtml({ glosses: [zaak] })).toContain('Middle Dutch');
+        expect(glossesHtml({ glosses: [zaak] })).toBe('<div>shop</div>');
     });
 
     it('keeps a one-item list that holds more than its item, and unwraps a one-item bullet list', () => {

@@ -8,6 +8,7 @@ import type { DictionaryEntry, LookupResult } from '@project/common/term-diction
 import { openArchive } from '@project/common/term-dictionary/archive';
 import { lookup } from '@project/common/term-dictionary/lookup';
 import type { TermSource } from '@project/common/term-dictionary/lookup';
+import { glossesHtml, senseHtml } from '@project/common/term-dictionary/render';
 import { TermDictionaryDatabase } from '@project/common/term-dictionary/store';
 import { localTermDictionaryClient } from '@project/common/term-dictionary/client';
 
@@ -323,7 +324,65 @@ describe('TermDictionary lookup', () => {
         expect(
             result.kind === 'found' &&
                 result.bestMatches?.map(({ candidate, sense }) => result.candidates[candidate].senses[sense].glosses)
-        ).toEqual([['in search of'], ['gericht op het vinden van']]);
+        ).toEqual([['gericht op het vinden van']]);
+    });
+
+    it('uses the cue to suggest one meaning and falls back to dictionary order on ties', async () => {
+        const dictionary = new TermDictionary(dbName());
+        await dictionary.import(
+            zip({
+                'index.json': index(),
+                'term_bank_1.json': [row('bank', ['meubel om op te zitten', 'instelling die geld uitleent'])],
+            })
+        );
+        const run = async (cue: string) => {
+            const result = await click(dictionary, cue, 'bank');
+            if (result.kind !== 'found') throw new Error('Expected bank to be found');
+            expect(result.candidates[0].senses.map((sense) => sense.glosses)).toEqual([
+                ['meubel om op te zitten'],
+                ['instelling die geld uitleent'],
+            ]);
+            return result.bestMatches;
+        };
+        expect(await run('Ik haal geld bij de bank.')).toEqual([{ candidate: 0, sense: 1 }]);
+        expect(await run('De bank.')).toEqual([{ candidate: 0, sense: 0 }]);
+        expect(await run('Ik wil op de bank zitten. Daarna haal ik geld.')).toEqual([{ candidate: 0, sense: 0 }]);
+    });
+
+    it('keeps WTY usage notes with their parent sense and out of the mined meanings', async () => {
+        const dictionary = new TermDictionary(dbName());
+        const list = {
+            type: 'structured-content',
+            content: [
+                {
+                    tag: 'ol',
+                    data: { content: 'glosses' },
+                    content: [
+                        {
+                            tag: 'li',
+                            content: [
+                                'to be',
+                                {
+                                    tag: 'ul',
+                                    content: [
+                                        { tag: 'li', content: 'to exist' },
+                                        { tag: 'li', content: ['Note: Some other verbs use hebben.'] },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                },
+                { tag: 'div', data: { content: 'related-words' }, content: 'hebben' },
+            ],
+        };
+        await dictionary.import(zip({ 'index.json': index(), 'term_bank_1.json': [row('zijn', [list])] }));
+        const result = await click(dictionary, 'Zij willen er zijn.', 'zijn');
+        if (result.kind !== 'found') throw new Error('Expected zijn to be found');
+        const { senses } = result.candidates[0];
+        expect(senses.map(glossesHtml)).toEqual(['to be', 'to exist']);
+        expect(senseHtml(senses[0])).toContain('Note: Some other verbs use hebben.');
+        expect(senseHtml(senses[1])).not.toContain('Note:');
     });
 
     it('breaks phrase ties left to right and keeps the lowercase line-start form first', async () => {

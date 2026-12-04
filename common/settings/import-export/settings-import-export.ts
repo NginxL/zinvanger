@@ -399,6 +399,7 @@ export const settingsSchema = z
         pauseOnHoverMode: z.enum(PauseOnHoverMode),
         lastSelectedAnkiExportMode: z.enum(ankiExportModes),
         dictionaryTracks: z.array(dictionaryTrackSchema),
+        showDictionaryDetails: z.boolean(),
         termDictionaries: z.array(z.strictObject({ title: z.string(), enabled: z.boolean() })),
         thumbnailPreview: z.boolean(),
         subtitleAboveThumbnail: z.boolean(),

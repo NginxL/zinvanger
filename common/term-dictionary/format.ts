@@ -43,7 +43,7 @@ export const normalizeTerm = (term: string) => term.replace(/’/g, "'");
 
 export const isRedirect = (gloss: TermGloss): gloss is TermRedirect => Array.isArray(gloss);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const optionalString = (value: unknown, field: string) => {

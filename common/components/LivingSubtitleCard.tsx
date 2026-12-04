@@ -33,6 +33,7 @@ export type LivingSubtitleAction =
 interface Props {
     readonly word: string;
     readonly definition: LivingSubtitleDefinitionResult;
+    readonly showDictionaryDetails?: boolean;
     readonly mining: LivingSubtitleResult;
     /** Absent when the word cannot be marked known. */
     readonly known?: LivingSubtitleResult;
@@ -48,12 +49,14 @@ function Meanings({
     lookup,
     selected,
     included,
+    showDictionaryDetails,
     onSelect,
     onToggle,
 }: {
     readonly lookup: Found;
     readonly selected: SenseSelection;
     readonly included: readonly SenseSelection[];
+    readonly showDictionaryDetails: boolean;
     readonly onSelect: (selection: SenseSelection) => void;
     readonly onToggle: (selection: SenseSelection) => void;
 }) {
@@ -63,20 +66,10 @@ function Meanings({
     const allOptions = lookup.candidates.flatMap(({ senses }, candidate) =>
         senses.map((_, sense) => ({ candidate, sense }))
     );
-    const dictionaryOf = ({ candidate, sense }: SenseSelection) =>
-        lookup.candidates[candidate].senses[sense].dictionary;
-    const best = new Map<string, SenseSelection>();
-    for (const option of lookup.bestMatches ?? allOptions) {
-        const dictionary = dictionaryOf(option);
-        if (!best.has(dictionary)) best.set(dictionary, option);
-    }
-    best.set(dictionaryOf(selected), selected);
+    const best = lookup.bestMatches ?? [];
+    const compact = best.length > 1 && best.some((option) => sameSense(option, selected)) ? best : [selected];
     const isIncluded = (option: SenseSelection) => included.some((item) => sameSense(item, option));
-    const extraIncluded = included.filter((option) => {
-        const match = best.get(dictionaryOf(option));
-        return !match || !sameSense(match, option);
-    });
-    const visible = showIncluded ? included : showAll ? allOptions : [...best.values(), ...extraIncluded];
+    const visible = showIncluded ? included : showAll ? allOptions : compact;
     const current = visible.findIndex((option) => sameSense(option, selected));
     const listRef = useRef<HTMLDivElement>(null);
     const radios = useRef<(HTMLElement | null)[]>([]);
@@ -108,7 +101,7 @@ function Meanings({
                 const action = t(added ? 'livingSubtitle.removeMeaning' : 'livingSubtitle.addMeaning');
                 return (
                     <Box key={`${option.candidate}:${option.sense}`} sx={{ mt: newGroup && index > 0 ? 1 : 0 }}>
-                        {newGroup && lookup.candidates.length > 1 && (
+                        {newGroup && showAll && !showIncluded && lookup.candidates.length > 1 && (
                             <Typography
                                 variant="overline"
                                 component="div"
@@ -145,7 +138,7 @@ function Meanings({
                                     </Box>
                                     {[
                                         sense.via && t('livingSubtitle.via', { form: sense.via }),
-                                        sense.definitionTags,
+                                        showDictionaryDetails && sense.definitionTags,
                                         sense.dictionary,
                                     ]
                                         .filter(Boolean)
@@ -162,7 +155,7 @@ function Meanings({
                                         '& summary': { cursor: 'pointer' },
                                     }}
                                 >
-                                    <SafeContent nodes={senseNodes(sense)} />
+                                    <SafeContent nodes={senseNodes(sense, showDictionaryDetails ? 'full' : 'brief')} />
                                 </Box>
                             </Box>
                             {allOptions.length > 1 && (
@@ -172,10 +165,7 @@ function Meanings({
                                     aria-label={`${action} · ${sense.headword} · ${sense.dictionary}`}
                                     sx={{ borderRadius: 99, flexShrink: 0, mt: 0.25 }}
                                     onClick={(event) => {
-                                        const match = best.get(sense.dictionary);
-                                        const rowWillHide =
-                                            showIncluded || (!showAll && match && !sameSense(match, option));
-                                        if (added && rowWillHide && event.currentTarget === document.activeElement) {
+                                        if (added && showIncluded && event.currentTarget === document.activeElement) {
                                             listRef.current?.focus({ preventScroll: true });
                                         }
                                         if (showIncluded && included.length === 1) setShowIncluded(false);
@@ -196,21 +186,13 @@ function Meanings({
             {list}
             {allOptions.length > 1 && (
                 <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', flexShrink: 0 }}>
-                    {best.size < allOptions.length && !showIncluded && (
-                        <Button
-                            size="small"
-                            aria-expanded={showAll}
-                            onClick={() => setShowAll((previous) => !previous)}
-                        >
+                    {!showIncluded && (
+                        <Button size="small" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
                             {t(showAll ? 'livingSubtitle.bestMatches' : 'livingSubtitle.allMeanings')}
                         </Button>
                     )}
                     {included.length > 0 && (
-                        <Button
-                            size="small"
-                            aria-pressed={showIncluded}
-                            onClick={() => setShowIncluded((previous) => !previous)}
-                        >
+                        <Button size="small" aria-pressed={showIncluded} onClick={() => setShowIncluded(!showIncluded)}>
                             {t(showIncluded ? 'livingSubtitle.showAllMatches' : 'livingSubtitle.showSelected')}
                         </Button>
                     )}
@@ -221,7 +203,14 @@ function Meanings({
 }
 
 /** The word card: a clicked word's meanings to choose from, Known and Mine, with the word as the card's target. */
-export default function LivingSubtitleCard({ word, definition, mining, known, onAction }: Props) {
+export default function LivingSubtitleCard({
+    word,
+    definition,
+    mining,
+    known,
+    showDictionaryDetails = false,
+    onAction,
+}: Props) {
     const { t } = useTranslation();
     const theme = useTheme();
     const sense = selectedSense(definition)?.sense;
@@ -319,6 +308,7 @@ export default function LivingSubtitleCard({ word, definition, mining, known, on
                         lookup={found.lookup}
                         selected={found.selected}
                         included={found.included}
+                        showDictionaryDetails={showDictionaryDetails}
                         onSelect={(selection) => onAction({ type: 'select-sense', ...selection })}
                         onToggle={(selection) => onAction({ type: 'toggle-sense', ...selection })}
                     />

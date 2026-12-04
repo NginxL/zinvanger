@@ -40,6 +40,16 @@ const lookup: LookupResult = {
                                     tag: 'details',
                                     content: [{ tag: 'summary', content: '1 voorbeeld' }, 'Ik ga naar huis.'],
                                 },
+                                {
+                                    tag: 'details',
+                                    data: { content: 'details-entry-Etymology' },
+                                    content: [{ tag: 'summary', content: 'Etymology' }, 'Old Dutch'],
+                                },
+                                {
+                                    tag: 'details',
+                                    data: { content: 'details-entry-Grammar' },
+                                    content: [{ tag: 'summary', content: 'Grammar' }, 'Irregular'],
+                                },
                             ],
                         },
                     ],
@@ -57,14 +67,19 @@ const lookup: LookupResult = {
     ],
 };
 
-it('shows the best ranked match per dictionary and keeps alternate selections when collapsed', async () => {
+it('shows the suggested meaning, with alternatives and their details available', async () => {
     const i18n = createInstance();
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
     const onAction = jest.fn<(action: LivingSubtitleAction) => void>();
-    const render = (sense: number, candidate = 0, included?: readonly SenseSelection[]) =>
+    const render = (
+        sense: number,
+        candidate = 0,
+        included?: readonly SenseSelection[],
+        showDictionaryDetails = false
+    ) =>
         act(async () =>
             root.render(
                 <I18nextProvider i18n={i18n}>
@@ -73,6 +88,7 @@ it('shows the best ranked match per dictionary and keeps alternate selections wh
                         definition={{ status: 'success', lookup, selected: { candidate, sense }, included }}
                         mining={{ status: 'idle' }}
                         known={{ status: 'idle' }}
+                        showDictionaryDetails={showDictionaryDetails}
                         onAction={onAction}
                     />
                 </I18nextProvider>
@@ -81,37 +97,44 @@ it('shows the best ranked match per dictionary and keeps alternate selections wh
     await render(0);
     const visibleMeanings = () => [...container.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
     const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
-    const radios = visibleMeanings();
-    expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false']);
-    expect(radios[0].textContent).toContain('via ging');
-    expect(radios[0].textContent).toContain('wty-nl-nl');
-    expect(radios[0].querySelector('details summary')?.textContent).toBe('1 voorbeeld');
-    expect(radios[1].textContent).toContain('wty-nl-en');
+    const [suggested] = visibleMeanings();
+    expect(visibleMeanings()).toHaveLength(1);
+    expect(suggested.getAttribute('aria-checked')).toBe('true');
+    expect(suggested.textContent).toContain('via ging');
+    expect(suggested.textContent).toContain('wty-nl-nl');
+    expect(suggested.querySelector('details summary')?.textContent).toBe('1 voorbeeld');
+    expect(suggested.textContent).not.toContain('Etymology');
+    expect(suggested.textContent).not.toContain('Grammar');
+    expect(suggested.textContent).not.toContain('verb');
     expect(container.querySelector('strong')?.textContent).toBe('ging → gaan');
     expect(container.querySelector('[title="wty-nl-nl"]')?.textContent).toBe('wty-nl-nl');
 
-    await act(async () => radios[1].click());
-    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 1 });
-    await act(async () => radios[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 1 });
-    await act(async () => radios[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
-    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 1 }); // wraps around
-    await render(1);
-    expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'true']);
-    expect(container.querySelector('[title="wty-nl-en"]')?.textContent).toBe('wty-nl-en');
+    await render(0, 0, undefined, true);
+    expect(visibleMeanings()[0].textContent).toContain('Etymology');
+    expect(visibleMeanings()[0].textContent).toContain('Grammar');
+    expect(visibleMeanings()[0].textContent).toContain('verb');
     expect(toggle().textContent).toBe('All meanings');
     await act(async () => toggle().click());
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     const expanded = visibleMeanings();
     expect(expanded).toHaveLength(3);
+    await act(async () => expanded[1].click());
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 1 });
+    await act(async () => expanded[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 1 });
+    await act(async () => expanded[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 1, sense: 0 });
+    await render(1);
+    expect(expanded.map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
     await act(async () => expanded[2].click());
     expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 1, sense: 0 });
     await render(0, 1);
     await act(async () => toggle().click());
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    const collapsed = visibleMeanings();
-    expect(collapsed.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true']);
-    expect(collapsed[1].textContent).toContain('to check');
+    expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 1, sense: 0 });
+    expect(visibleMeanings()[0].textContent).toContain('to check');
+    expect(visibleMeanings().map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true']);
+    await render(0, 0, [{ candidate: 1, sense: 0 }]);
 
     const button = (label: string) =>
         [...container.querySelectorAll('button')].find(
