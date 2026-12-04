@@ -354,6 +354,26 @@ describe('LivingSubtitleController', () => {
         expect(mines).toHaveLength(1);
     });
 
+    it('times out a stalled meaning lookup after five seconds and allows mining', async () => {
+        jest.useFakeTimers();
+        try {
+            const { controller, mines, state } = setup();
+            controller.hover(target('Hij zet.'));
+            void controller.selectWord(1);
+            await jest.advanceTimersByTimeAsync(5_000);
+
+            expect(state().definition).toEqual({ status: 'error', message: 'dictionaryUnavailable' });
+            void controller.mine();
+            await jest.advanceTimersByTimeAsync(0);
+            expect(mines).toHaveLength(1);
+            expect(mines[0].state.definition.status).toBe('error');
+            mines[0].result.resolve('');
+            await jest.advanceTimersByTimeAsync(0);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('mines the clicked word once per request with a snapshot, and keeps it on failure', async () => {
         const { controller, lookups, mines, state } = setup();
         controller.hover(target('Hij zet.'));
