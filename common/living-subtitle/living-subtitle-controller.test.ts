@@ -332,6 +332,28 @@ describe('LivingSubtitleController', () => {
         expect(state().target).toBeUndefined();
     });
 
+    it('waits for a pending meaning before mining, and drops the mine if the word changes', async () => {
+        const { controller, lookups, mines } = setup();
+        controller.hover(target('Hij zet.'));
+        void controller.selectWord(1);
+        const mining = controller.mine();
+        await flush();
+        expect(mines).toHaveLength(0);
+        lookups[0].result.resolve('puts');
+        await flush();
+        expect(mines).toHaveLength(1);
+        expect(minedDefinition(mines[0].state.definition)).toBe('puts');
+
+        mines[0].result.resolve('');
+        await mining;
+        void controller.selectWord(0);
+        const dropped = controller.mine();
+        controller.closeWord();
+        lookups.at(-1)!.result.resolve('he');
+        await dropped;
+        expect(mines).toHaveLength(1);
+    });
+
     it('mines the clicked word once per request with a snapshot, and keeps it on failure', async () => {
         const { controller, lookups, mines, state } = setup();
         controller.hover(target('Hij zet.'));

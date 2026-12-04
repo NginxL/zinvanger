@@ -1279,7 +1279,10 @@ export default class Binding {
                                     void this._copySubtitle(copySubtitleMessage);
                                 }
                             } else if (
-                                !copySubtitleMessage.isBulkExport &&
+                                // Only a bare shortcut or menu command: API calls bring their own fields and note.
+                                Object.keys(copySubtitleMessage).every(
+                                    (key) => key === 'command' || key === 'postMineAction'
+                                ) &&
                                 this.livingSubtitleHost?.mineWord(copySubtitleMessage.postMineAction)
                             ) {
                                 // A shortcut with a word in the card mines that card, like its Mine button.

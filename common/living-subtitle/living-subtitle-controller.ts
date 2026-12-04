@@ -188,6 +188,7 @@ export default class LivingSubtitleController {
     private state = initialState();
     private generation = 0;
     private definitionRequest = 0;
+    private definitionLookup?: Promise<unknown>;
     private knownRequest = 0;
     private disposed = false;
 
@@ -271,7 +272,9 @@ export default class LivingSubtitleController {
         this.state.definition = { status: 'pending' };
         this.emit();
         const span = { start: word.start, end: word.end };
-        const result = await this.lookup({ cue: removeSubtitleHtml(target.cue.text), span, retry });
+        const lookup = this.lookup({ cue: removeSubtitleHtml(target.cue.text), span, retry });
+        this.definitionLookup = lookup;
+        const result = await lookup;
         if (generation !== this.generation || request !== this.definitionRequest) return;
         this.state.definition = result;
         this.emit();
@@ -325,6 +328,12 @@ export default class LivingSubtitleController {
     }
 
     async mine(postMineAction?: PostMineAction) {
+        // A shortcut can come before the meaning (the Mine button cannot): wait for the lookup, which times out.
+        const word = this.state.word;
+        while (word && this.state.definition.status === 'pending') {
+            await this.definitionLookup;
+            if (this.state.word !== word) return;
+        }
         const { definition } = this.state;
         if (
             this.disposed ||

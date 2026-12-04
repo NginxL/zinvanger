@@ -1442,9 +1442,10 @@ describe('Binding playback mode integration', () => {
     });
 
     it.each([
-        { wordCard: true, expectedWord: 'liep', expectedDefinition: 'walked' },
-        { wordCard: false, expectedWord: undefined, expectedDefinition: undefined },
-    ])('mines from the shortcut with word card $wordCard', async ({ wordCard, expectedWord, expectedDefinition }) => {
+        { name: 'a shortcut with a word card', wordCard: true, api: false, word: 'liep', definition: 'walked' },
+        { name: 'a shortcut without a word card', wordCard: false, api: false, word: undefined, definition: undefined },
+        { name: 'an API call with a word card', wordCard: true, api: true, word: undefined, definition: undefined },
+    ])('mines $name', async ({ wordCard, api, word, definition }) => {
         await storage.set({ streamingRecordMedia: false, streamingTakeScreenshot: false });
         jest.spyOn(Yomitan.prototype, 'gloss').mockResolvedValue('walked');
         jest.spyOn(Yomitan.prototype, 'lemmatize').mockResolvedValue(['lopen']);
@@ -1475,7 +1476,12 @@ describe('Binding playback mode integration', () => {
                     {
                         sender: 'asbplayer-extension-to-video',
                         src: binding.registeredVideoSrc,
-                        message: { command: 'copy-subtitle', postMineAction: PostMineAction.showAnkiDialog },
+                        // Not the card's default action (showAnkiDialog), so the test sees which one is used.
+                        message: {
+                            command: 'copy-subtitle',
+                            postMineAction: PostMineAction.exportCard,
+                            ...(api && { noteId: 555 }),
+                        },
                     },
                     {},
                     () => undefined
@@ -1489,10 +1495,11 @@ describe('Binding playback mode integration', () => {
             expect(mined).toHaveLength(1);
             expect(mined[0]).toMatchObject({
                 subtitle: expect.objectContaining({ text: 'Hij liep.' }),
-                postMineAction: PostMineAction.showAnkiDialog,
+                postMineAction: PostMineAction.exportCard,
             });
-            expect(mined[0].word).toBe(expectedWord);
-            expect(mined[0].definition).toBe(expectedDefinition);
+            expect(mined[0].word).toBe(word);
+            expect(mined[0].definition).toBe(definition);
+            expect(mined[0].noteId).toBe(api ? 555 : undefined);
         } finally {
             binding.unbind();
         }
