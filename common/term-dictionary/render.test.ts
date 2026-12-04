@@ -131,10 +131,15 @@ describe('structured-content renderer', () => {
                             },
                         ],
                     },
+                    { tag: 'div', data: { content: 'backlink' }, content: 'Wiktionary | Kaikki' },
                 ],
             },
         };
         const brief = nodesToHtml(senseNodes({ glosses: [zaak] }, 'brief'));
+        expect(brief).not.toContain('<ol');
+        expect(brief).not.toContain('Kaikki');
+        expect(senseHtml({ glosses: [zaak] })).toContain('<ol');
+        expect(senseHtml({ glosses: [zaak] })).toContain('Kaikki');
         expect(brief).toContain('informal');
         expect(brief).toContain('economics');
         expect(brief).toContain('shop');
