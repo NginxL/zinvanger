@@ -121,7 +121,7 @@ it.each([
     );
     await flush();
     const label = [...container.querySelectorAll('label')].find((l) =>
-        l.textContent?.includes('Show grammar and etymology')
+        l.textContent?.includes('grammar and etymology')
     );
     expect(Boolean(label)).toBe(shown);
     if (label) {

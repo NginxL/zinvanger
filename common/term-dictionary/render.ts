@@ -49,7 +49,7 @@ const footerContent = new Set(['backlink', 'attribution', 'related-words']);
 
 /**
  * How much of a meaning renders. `full` keeps everything; `brief`, the word card's default, drops grammar, etymology,
- * grammatical labels, the source footer and one-item list numbering; `glosses`, for mining, keeps just the meanings: it drops `details` (examples, grammar, etymology),
+ * grammatical labels, examples, usage notes, the source footer and one-item list numbering; `glosses`, for mining, keeps just the meanings: it drops `details` (examples, grammar, etymology),
  * the extras above and the elements they leave empty.
  */
 export type Detail = 'full' | 'brief' | 'glosses';
@@ -60,6 +60,8 @@ export function sanitize(content: unknown, depth = 0, detail: Detail = 'full'): 
     if (Array.isArray(content)) return content.flatMap((child) => sanitize(child, depth, detail));
     if (depth >= maxDepth || !isRecord(content)) return [];
     if (detail === 'brief' && isDictionaryDetail(content)) return [];
+    // Brief shows only the meaning: examples and usage notes stay behind the details setting.
+    if (detail === 'brief' && (content.tag === 'details' || isUsageNote(content))) return [];
     const { tag, content: children } = content;
     if (typeof tag === 'string' && textOnly.has(tag)) return sanitize(children, depth + 1, detail);
     if (!isSafeTag(tag)) return [];

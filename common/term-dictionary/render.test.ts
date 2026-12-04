@@ -76,7 +76,7 @@ describe('structured-content renderer', () => {
         expect(senseHtml({ glosses: [labelled] })).toContain('uncount'); // the word card keeps the labels
     });
 
-    it('hides grammar, etymology and grammatical labels in brief, but keeps context labels and examples', () => {
+    it('hides grammar, etymology, grammatical labels and examples in brief, but keeps context labels', () => {
         const tag = (category: string, title: string) => ({
             tag: 'span',
             title,
@@ -143,7 +143,8 @@ describe('structured-content renderer', () => {
         expect(brief).toContain('informal');
         expect(brief).toContain('economics');
         expect(brief).toContain('shop');
-        expect(brief).toContain('Een zaak.');
+        expect(brief).not.toContain('Een zaak.');
+        expect(senseHtml({ glosses: [zaak] })).toContain('Een zaak.');
         expect(brief).not.toContain('countable');
         expect(brief).not.toContain('diminutive');
         expect(brief).not.toContain('plural');

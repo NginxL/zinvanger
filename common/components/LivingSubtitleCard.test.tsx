@@ -99,10 +99,15 @@ it('shows the suggested meaning, with alternatives and their details available',
     const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
     const [suggested] = visibleMeanings();
     expect(visibleMeanings()).toHaveLength(1);
+    const labels = () =>
+        [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    // One meaning on screen, and it is the whole selection: nothing to add, remove or filter to.
+    expect(labels().filter((l) => /^(Add|Remove) ·/.test(l ?? ''))).toEqual([]);
+    expect(labels()).not.toContain('Show selected');
     expect(suggested.getAttribute('aria-checked')).toBe('true');
     expect(suggested.textContent).toContain('via ging');
     expect(suggested.textContent).toContain('wty-nl-nl');
-    expect(suggested.querySelector('details summary')?.textContent).toBe('1 voorbeeld');
+    expect(suggested.querySelector('details')).toBeNull();
     expect(suggested.textContent).not.toContain('Etymology');
     expect(suggested.textContent).not.toContain('Grammar');
     expect(suggested.textContent).not.toContain('verb');
@@ -111,6 +116,7 @@ it('shows the suggested meaning, with alternatives and their details available',
 
     await render(0, 0, undefined, true);
     expect(visibleMeanings()[0].textContent).toContain('Etymology');
+    expect(visibleMeanings()[0].querySelector('details summary')?.textContent).toBe('1 voorbeeld');
     expect(visibleMeanings()[0].textContent).toContain('Grammar');
     expect(visibleMeanings()[0].textContent).toContain('verb');
     expect(toggle().textContent).toBe('All meanings');
@@ -118,6 +124,8 @@ it('shows the suggested meaning, with alternatives and their details available',
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     const expanded = visibleMeanings();
     expect(expanded).toHaveLength(3);
+    expect(labels().filter((l) => /^(Add|Remove) ·/.test(l ?? ''))).toHaveLength(3);
+    expect(labels()).toContain('Show selected');
     await act(async () => expanded[1].click());
     expect(onAction).toHaveBeenLastCalledWith({ type: 'select-sense', candidate: 0, sense: 1 });
     await act(async () => expanded[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
