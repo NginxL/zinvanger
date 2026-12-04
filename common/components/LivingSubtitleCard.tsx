@@ -71,6 +71,10 @@ function Meanings({
     const isIncluded = (option: SenseSelection) => included.some((item) => sameSense(item, option));
     const visible = showIncluded ? included : showAll ? allOptions : compact;
     const current = visible.findIndex((option) => sameSense(option, selected));
+    const isVisible = (option: SenseSelection) => visible.some((item) => sameSense(item, option));
+    // Add/Remove and Show selected only change something when the selection differs from what is on screen.
+    const selectionMatchesView = included.every(isVisible) && visible.every(isIncluded);
+    const canToggle = visible.length > 1 || !selectionMatchesView;
     const listRef = useRef<HTMLDivElement>(null);
     const radios = useRef<(HTMLElement | null)[]>([]);
     const select = (index: number) => {
@@ -158,7 +162,7 @@ function Meanings({
                                     <SafeContent nodes={senseNodes(sense, showDictionaryDetails ? 'full' : 'brief')} />
                                 </Box>
                             </Box>
-                            {allOptions.length > 1 && (
+                            {canToggle && (
                                 <Button
                                     size="small"
                                     variant={added ? 'text' : 'outlined'}
@@ -191,7 +195,7 @@ function Meanings({
                             {t(showAll ? 'livingSubtitle.bestMatches' : 'livingSubtitle.allMeanings')}
                         </Button>
                     )}
-                    {included.length > 0 && (
+                    {(showIncluded || (included.length > 0 && !selectionMatchesView)) && (
                         <Button size="small" aria-pressed={showIncluded} onClick={() => setShowIncluded(!showIncluded)}>
                             {t(showIncluded ? 'livingSubtitle.showAllMatches' : 'livingSubtitle.showSelected')}
                         </Button>

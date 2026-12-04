@@ -44,10 +44,12 @@ const isSafeTag = (tag: unknown): tag is SafeTag => typeof tag === 'string' && O
 const extraContent = new Set(['preamble', 'tags', 'backlink', 'attribution', 'related-words']);
 // Containers that only hold details, dropped in brief when nothing in them is kept.
 const detailContainers = new Set(['preamble', 'tags']);
+// The source footer and cross-references, dropped in brief.
+const footerContent = new Set(['backlink', 'attribution', 'related-words']);
 
 /**
- * How much of a meaning renders. `full` keeps everything; `brief`, the word card's default, drops grammar, etymology and
- * grammatical labels; `glosses`, for mining, keeps just the meanings: it drops `details` (examples, grammar, etymology),
+ * How much of a meaning renders. `full` keeps everything; `brief`, the word card's default, drops grammar, etymology,
+ * grammatical labels, examples, usage notes, the source footer and one-item list numbering; `glosses`, for mining, keeps just the meanings: it drops `details` (examples, grammar, etymology),
  * the extras above and the elements they leave empty.
  */
 export type Detail = 'full' | 'brief' | 'glosses';
@@ -58,6 +60,8 @@ export function sanitize(content: unknown, depth = 0, detail: Detail = 'full'): 
     if (Array.isArray(content)) return content.flatMap((child) => sanitize(child, depth, detail));
     if (depth >= maxDepth || !isRecord(content)) return [];
     if (detail === 'brief' && isDictionaryDetail(content)) return [];
+    // Brief shows only the meaning: examples and usage notes stay behind the details setting.
+    if (detail === 'brief' && (content.tag === 'details' || isUsageNote(content))) return [];
     const { tag, content: children } = content;
     if (typeof tag === 'string' && textOnly.has(tag)) return sanitize(children, depth + 1, detail);
     if (!isSafeTag(tag)) return [];
@@ -72,12 +76,14 @@ export function sanitize(content: unknown, depth = 0, detail: Detail = 'full'): 
             return [];
         }
     }
+    const brief = detail === 'brief';
+    if (brief && typeof dataContent === 'string' && footerContent.has(dataContent)) return [];
     const kept = sanitize(children, depth + 1, detail);
-    if (detail === 'brief' && typeof dataContent === 'string' && detailContainers.has(dataContent)) {
+    if (brief && typeof dataContent === 'string' && detailContainers.has(dataContent)) {
         if (kept.length === 0) return [];
     }
-    if (glossesOnly) {
-        if (tag !== 'br' && kept.length === 0) return [];
+    if (glossesOnly && tag !== 'br' && kept.length === 0) return [];
+    if (glossesOnly || brief) {
         // A one-item list is just the meaning.
         if (
             (tag === 'ol' || tag === 'ul') &&

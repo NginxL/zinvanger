@@ -129,6 +129,8 @@ try {
     const actual = await selected.allTextContents();
     run.note('Clicked bank in the Dutch cue. Best Matches: ' + JSON.stringify(actual));
     assert.equal(actual.length, 1);
+    assert.equal(await card.getByRole('button', { name: /^(Add|Remove) ·/ }).count(), 0);
+    assert.equal(await card.getByRole('button', { name: 'Show selected', exact: true }).count(), 0);
     assert.ok(actual[0].includes(matching));
     assert.ok(!actual[0].includes(alternate));
     assert.equal(await card.getByText('Etymology', { exact: true }).count(), 0);
