@@ -1,4 +1,4 @@
-import type { IndexedSubtitleModel, SubtitleModel } from '@project/common';
+import type { IndexedSubtitleModel, PostMineAction, SubtitleModel } from '@project/common';
 import { subtitleKey } from '@project/common/subtitle-reader/subtitle-stream';
 import { HAS_LETTER_REGEX, removeSubtitleHtml } from '@project/common/util';
 import type { Yomitan } from '@project/common/yomitan';
@@ -160,8 +160,11 @@ export type LivingSubtitleMineOutcome = 'saved' | 'dialog' | 'submitted';
 interface Actions {
     pause(): void;
     lookup: WordLookup;
-    /** Resolves when a card is saved or handed off to the UI responsible for reporting the result. */
-    mine(state: Readonly<LivingSubtitleState>): Promise<LivingSubtitleMineOutcome>;
+    /**
+     * Resolves when a card is saved or handed off to the UI responsible for reporting the result. Without a post-mine
+     * action, the card's own default applies.
+     */
+    mine(state: Readonly<LivingSubtitleState>, postMineAction?: PostMineAction): Promise<LivingSubtitleMineOutcome>;
     /** Saves the word as known for the profile active at the call; rejects unless the save is confirmed. */
     markKnown(word: string, lemmas: readonly string[]): Promise<void | 'stale'>;
     render(state: Readonly<LivingSubtitleState>): void;
@@ -185,6 +188,7 @@ export default class LivingSubtitleController {
     private state = initialState();
     private generation = 0;
     private definitionRequest = 0;
+    private definitionLookup?: Promise<unknown>;
     private knownRequest = 0;
     private disposed = false;
 
@@ -268,7 +272,9 @@ export default class LivingSubtitleController {
         this.state.definition = { status: 'pending' };
         this.emit();
         const span = { start: word.start, end: word.end };
-        const result = await this.lookup({ cue: removeSubtitleHtml(target.cue.text), span, retry });
+        const lookup = this.lookup({ cue: removeSubtitleHtml(target.cue.text), span, retry });
+        this.definitionLookup = lookup;
+        const result = await lookup;
         if (generation !== this.generation || request !== this.definitionRequest) return;
         this.state.definition = result;
         this.emit();
@@ -321,7 +327,13 @@ export default class LivingSubtitleController {
         }
     }
 
-    async mine() {
+    async mine(postMineAction?: PostMineAction) {
+        // A shortcut can come before the meaning (the Mine button cannot): wait for the lookup, which times out.
+        const word = this.state.word;
+        while (word && this.state.definition.status === 'pending') {
+            await this.definitionLookup;
+            if (this.state.word !== word) return;
+        }
         const { definition } = this.state;
         if (
             this.disposed ||
@@ -337,7 +349,7 @@ export default class LivingSubtitleController {
         this.state.mining = { status: 'pending' };
         this.emit();
         try {
-            const outcome = await this.actions.mine(snapshot);
+            const outcome = await this.actions.mine(snapshot, postMineAction);
             if (generation !== this.generation) return;
             if (outcome === 'submitted') {
                 this.clear();

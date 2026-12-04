@@ -1441,6 +1441,70 @@ describe('Binding playback mode integration', () => {
         }
     });
 
+    it.each([
+        { name: 'a shortcut with a word card', wordCard: true, api: false, word: 'liep', definition: 'walked' },
+        { name: 'a shortcut without a word card', wordCard: false, api: false, word: undefined, definition: undefined },
+        { name: 'an API call with a word card', wordCard: true, api: true, word: undefined, definition: undefined },
+    ])('mines $name', async ({ wordCard, api, word, definition }) => {
+        await storage.set({ streamingRecordMedia: false, streamingTakeScreenshot: false });
+        jest.spyOn(Yomitan.prototype, 'gloss').mockResolvedValue('walked');
+        jest.spyOn(Yomitan.prototype, 'lemmatize').mockResolvedValue(['lopen']);
+        const video = createVideo();
+        video.pause = jest.fn();
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.bind();
+        await flushPlaybackTiming();
+        try {
+            sendSubtitles(binding, [makeSubtitle({ text: 'Hij liep.' })]);
+            video.currentTime = 0.5;
+            video.dispatchEvent(new Event('timeupdate'));
+            if (wordCard) {
+                const [cue] = binding.subtitleController.subtitles;
+                // jsdom lays nothing out, so tell the card its cue is on screen; otherwise it closes.
+                jest.spyOn(binding.subtitleController, 'displayedSubtitles', 'get').mockReturnValue([cue]);
+                const controller = binding.livingSubtitleHost!.controller;
+                controller.hover({
+                    cue,
+                    video: binding.registeredVideoSrc,
+                    surrounding: [],
+                });
+                await controller.selectWord(1);
+            }
+            sendRuntimeMessage.mockClear();
+            for (const listener of runtimeListeners) {
+                listener(
+                    {
+                        sender: 'asbplayer-extension-to-video',
+                        src: binding.registeredVideoSrc,
+                        // Not the card's default action (showAnkiDialog), so the test sees which one is used.
+                        message: {
+                            command: 'copy-subtitle',
+                            postMineAction: PostMineAction.exportCard,
+                            ...(api && { noteId: 555 }),
+                        },
+                    },
+                    {},
+                    () => undefined
+                );
+            }
+            await flushPlaybackTiming();
+
+            const mined = (sendRuntimeMessage.mock.calls as unknown as [{ message?: any }][])
+                .map(([command]) => command.message)
+                .filter((message) => message?.command === 'record-media-and-forward-subtitle');
+            expect(mined).toHaveLength(1);
+            expect(mined[0]).toMatchObject({
+                subtitle: expect.objectContaining({ text: 'Hij liep.' }),
+                postMineAction: PostMineAction.exportCard,
+            });
+            expect(mined[0].word).toBe(word);
+            expect(mined[0].definition).toBe(definition);
+            expect(mined[0].noteId).toBe(api ? 555 : undefined);
+        } finally {
+            binding.unbind();
+        }
+    });
+
     it('does not replace the current subtitles when progressive setup has been cancelled', async () => {
         const binding = new Binding(createVideo(), bindingOptions(false, false));
         binding.bind();
