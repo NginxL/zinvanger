@@ -87,3 +87,46 @@ it('imports a ZIP, asks for a missing language, and places the new dictionary la
     expect(container.textContent).not.toContain('does not say which language');
     act(() => root.unmount());
 });
+
+it.each([
+    [undefined, true],
+    [true, true],
+    [false, false],
+])('offers the details switch when the client reports support %s, and saves it', async (supported, shown) => {
+    const client: TermDictionaryClient = {
+        location: 'extension',
+        supportsDictionaryDetails: supported,
+        list: async () => [],
+        lookup: async () => ({ kind: 'miss', word: '' }),
+        analyze: async () => [],
+    };
+    const settings: AsbplayerSettings = {
+        ...defaultSettings,
+        dictionaryTracks: defaultSettings.dictionaryTracks.map((track, index) =>
+            index === 0 ? { ...track, dictionaryProvider: 'builtIn' } : track
+        ),
+    };
+    const onSettingsChanged = jest.fn();
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () =>
+        root.render(
+            <I18nextProvider i18n={i18n}>
+                <TermDictionariesSettings client={client} settings={settings} onSettingsChanged={onSettingsChanged} />
+            </I18nextProvider>
+        )
+    );
+    await flush();
+    const label = [...container.querySelectorAll('label')].find((l) =>
+        l.textContent?.includes('Show grammar and etymology')
+    );
+    expect(Boolean(label)).toBe(shown);
+    if (label) {
+        await act(async () => label.querySelector('input')!.click());
+        expect(onSettingsChanged).toHaveBeenLastCalledWith({ showDictionaryDetails: true });
+    }
+    act(() => root.unmount());
+});
