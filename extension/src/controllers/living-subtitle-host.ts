@@ -1,4 +1,4 @@
-import type { IndexedSubtitleModel } from '@project/common';
+import type { IndexedSubtitleModel, PostMineAction } from '@project/common';
 import { ASB_SUBTITLE_INDEX_ATTRIBUTE } from '@project/common/annotations/dom-annotations';
 import LivingSubtitleController, {
     livingSubtitleActionable,
@@ -27,7 +27,7 @@ export interface LivingSubtitleHostContext {
     /** The current cue with the target's source key, if it still exists for the same video. */
     resolve(target: LivingSubtitleTarget): LivingSubtitleTarget | undefined;
     pause(): void;
-    mine(state: Readonly<LivingSubtitleState>): Promise<LivingSubtitleMineOutcome>;
+    mine(state: Readonly<LivingSubtitleState>, postMineAction?: PostMineAction): Promise<LivingSubtitleMineOutcome>;
     lookup: WordLookup;
     markKnown(word: string, lemmas: readonly string[]): Promise<void | 'stale'>;
 }
@@ -63,7 +63,7 @@ export default class LivingSubtitleHost {
         this.controller = new LivingSubtitleController({
             pause: () => context.pause(),
             lookup: (request) => context.lookup(request),
-            mine: (state) => context.mine(state),
+            mine: (state, postMineAction) => context.mine(state, postMineAction),
             markKnown: (word, lemmas) => context.markKnown(word, lemmas),
             render: (state) => {
                 this.state = state;
@@ -113,6 +113,13 @@ export default class LivingSubtitleHost {
     /** Resume and external seeks close the card, unless mining is moving the playhead itself. */
     playbackResumedOrSeeked() {
         if (!this.mining) this.controller.clear();
+    }
+
+    /** A mine shortcut takes the word card's sentence, word and meaning when the card holds a word. */
+    mineWord(postMineAction?: PostMineAction) {
+        if (!this.state?.word) return false;
+        void this.mine(postMineAction);
+        return true;
     }
 
     get captured() {
@@ -184,11 +191,11 @@ export default class LivingSubtitleHost {
         }
     }
 
-    private async mine() {
+    private async mine(postMineAction?: PostMineAction) {
         if (this.mining) return; // a second click before the card shows Mine disabled must not end the first mine
         this.mining = true;
         try {
-            await this.controller.mine();
+            await this.controller.mine(postMineAction);
         } finally {
             this.mining = false;
         }

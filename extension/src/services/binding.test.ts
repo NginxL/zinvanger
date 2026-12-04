@@ -1441,6 +1441,63 @@ describe('Binding playback mode integration', () => {
         }
     });
 
+    it.each([
+        { wordCard: true, expectedWord: 'liep', expectedDefinition: 'walked' },
+        { wordCard: false, expectedWord: undefined, expectedDefinition: undefined },
+    ])('mines from the shortcut with word card $wordCard', async ({ wordCard, expectedWord, expectedDefinition }) => {
+        await storage.set({ streamingRecordMedia: false, streamingTakeScreenshot: false });
+        jest.spyOn(Yomitan.prototype, 'gloss').mockResolvedValue('walked');
+        jest.spyOn(Yomitan.prototype, 'lemmatize').mockResolvedValue(['lopen']);
+        const video = createVideo();
+        video.pause = jest.fn();
+        const binding = new Binding(video, bindingOptions(false, false));
+        binding.bind();
+        await flushPlaybackTiming();
+        try {
+            sendSubtitles(binding, [makeSubtitle({ text: 'Hij liep.' })]);
+            video.currentTime = 0.5;
+            video.dispatchEvent(new Event('timeupdate'));
+            if (wordCard) {
+                const [cue] = binding.subtitleController.subtitles;
+                // jsdom lays nothing out, so tell the card its cue is on screen; otherwise it closes.
+                jest.spyOn(binding.subtitleController, 'displayedSubtitles', 'get').mockReturnValue([cue]);
+                const controller = binding.livingSubtitleHost!.controller;
+                controller.hover({
+                    cue,
+                    video: binding.registeredVideoSrc,
+                    surrounding: [],
+                });
+                await controller.selectWord(1);
+            }
+            sendRuntimeMessage.mockClear();
+            for (const listener of runtimeListeners) {
+                listener(
+                    {
+                        sender: 'asbplayer-extension-to-video',
+                        src: binding.registeredVideoSrc,
+                        message: { command: 'copy-subtitle', postMineAction: PostMineAction.showAnkiDialog },
+                    },
+                    {},
+                    () => undefined
+                );
+            }
+            await flushPlaybackTiming();
+
+            const mined = (sendRuntimeMessage.mock.calls as unknown as [{ message?: any }][])
+                .map(([command]) => command.message)
+                .filter((message) => message?.command === 'record-media-and-forward-subtitle');
+            expect(mined).toHaveLength(1);
+            expect(mined[0]).toMatchObject({
+                subtitle: expect.objectContaining({ text: 'Hij liep.' }),
+                postMineAction: PostMineAction.showAnkiDialog,
+            });
+            expect(mined[0].word).toBe(expectedWord);
+            expect(mined[0].definition).toBe(expectedDefinition);
+        } finally {
+            binding.unbind();
+        }
+    });
+
     it('does not replace the current subtitles when progressive setup has been cancelled', async () => {
         const binding = new Binding(createVideo(), bindingOptions(false, false));
         binding.bind();

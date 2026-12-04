@@ -1278,6 +1278,11 @@ export default class Binding {
                                 } else {
                                     void this._copySubtitle(copySubtitleMessage);
                                 }
+                            } else if (
+                                !copySubtitleMessage.isBulkExport &&
+                                this.livingSubtitleHost?.mineWord(copySubtitleMessage.postMineAction)
+                            ) {
+                                // A shortcut with a word in the card mines that card, like its Mine button.
                             } else if (this.subtitleController.subtitles.length > 0) {
                                 const [current, currentSurrounding] = this.subtitleController.currentSubtitle();
                                 if (current !== null && currentSurrounding !== null) {
@@ -1880,7 +1885,7 @@ export default class Binding {
                 this.pausedDueToHover = false;
                 this.pause();
             },
-            mine: (state) => this.mineLivingSubtitle(state),
+            mine: (state, postMineAction) => this.mineLivingSubtitle(state, postMineAction),
             lookup: (request) => this._lookUpWord(request),
             // Read the profile at the click: _lastProfile lags a switch until _refreshSettings catches up.
             markKnown: (word, lemmas) =>
@@ -1926,12 +1931,14 @@ export default class Binding {
      * Mines exactly the captured sentence (no sentence expansion) with the chosen word. Resolves when the export
      * flow reports a card or opens the dialog, not when the request is queued.
      */
-    mineLivingSubtitle(state: Readonly<LivingSubtitleState>): Promise<LivingSubtitleMineOutcome> {
+    mineLivingSubtitle(
+        state: Readonly<LivingSubtitleState>,
+        postMineAction = this.clickToMineDefaultAction
+    ): Promise<LivingSubtitleMineOutcome> {
         const { target, word, definition } = state;
         if (!target) return Promise.reject(new Error('No subtitle'));
         if (this.recordMedia && this.recordingMedia) return Promise.reject(new Error('Recording in progress'));
         this._settleLivingSubtitleMine(new Error('superseded'));
-        const postMineAction = this.clickToMineDefaultAction;
         let request: PendingLivingSubtitleMine;
         const completion = new Promise<LivingSubtitleMineOutcome>((resolve, reject) => {
             const timeout = setTimeout(
