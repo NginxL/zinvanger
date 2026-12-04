@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
@@ -36,7 +37,7 @@ interface ImportJob {
 interface Props {
     /** Undefined where Built-in is unavailable. */
     readonly client?: TermDictionaryClient;
-    readonly settings: Pick<AsbplayerSettings, 'dictionaryTracks' | 'termDictionaries'>;
+    readonly settings: Pick<AsbplayerSettings, 'dictionaryTracks' | 'termDictionaries' | 'showDictionaryDetails'>;
     readonly onSettingsChanged: (settings: Partial<AsbplayerSettings>) => void;
 }
 
@@ -195,6 +196,17 @@ export default function TermDictionariesSettings({ client, settings: allSettings
     return (
         <>
             {lookupFields}
+            {builtIn && client.supportsDictionaryDetails !== false && (
+                <FormControlLabel
+                    label={t('settings.showDictionaryDetails')}
+                    control={
+                        <Switch
+                            checked={allSettings.showDictionaryDetails}
+                            onChange={(_, checked) => onSettingsChanged({ showDictionaryDetails: checked })}
+                        />
+                    }
+                />
+            )}
             <Typography variant="subtitle1" sx={{ fontWeight: 'bold', pt: 1 }}>
                 {t('settings.termDictionaries')}
             </Typography>

@@ -17,6 +17,7 @@ export interface LivingSubtitleViewModel {
     readonly themeType: 'light' | 'dark';
     readonly word: string;
     readonly definition: LivingSubtitleDefinitionResult;
+    readonly showDictionaryDetails: boolean;
     readonly mining: LivingSubtitleResult;
     readonly known?: LivingSubtitleResult;
     /** Widest the card may be (visible video width). */
@@ -93,6 +94,7 @@ export default function LivingSubtitleUi({ bridge }: Props) {
                 <LivingSubtitleCard
                     word={model.word}
                     definition={model.definition}
+                    showDictionaryDetails={model.showDictionaryDetails}
                     mining={model.mining}
                     known={model.known}
                     onAction={send}

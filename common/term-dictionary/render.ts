@@ -1,3 +1,5 @@
+import { isRecord } from '@project/common/term-dictionary/format';
+import { contentKind, isDictionaryDetail, isUsageNote } from '@project/common/term-dictionary/gloss-content';
 import type { DefinitionGloss, SenseGroup } from '@project/common/term-dictionary/lookup';
 
 /**
@@ -39,24 +41,41 @@ const maxDepth = 32;
 const isSafeTag = (tag: unknown): tag is SafeTag => typeof tag === 'string' && Object.hasOwn(allowed, tag);
 
 // WTY's extras around the meanings: grammar and etymology (preamble), labels such as "count" (tags), the source footer.
-const extraContent = new Set(['preamble', 'tags', 'backlink', 'attribution']);
+const extraContent = new Set(['preamble', 'tags', 'backlink', 'attribution', 'related-words']);
+// Containers that only hold details, dropped in brief when nothing in them is kept.
+const detailContainers = new Set(['preamble', 'tags']);
 
 /**
- * Untrusted structured content as nodes of allowed elements; every renderer renders only these. `glossesOnly` keeps just
- * the meanings: it drops `details` (examples, grammar, etymology), the extras above and the elements they leave empty.
+ * How much of a meaning renders. `full` keeps everything; `brief`, the word card's default, drops grammar, etymology and
+ * grammatical labels; `glosses`, for mining, keeps just the meanings: it drops `details` (examples, grammar, etymology),
+ * the extras above and the elements they leave empty.
  */
-export function sanitize(content: unknown, depth = 0, glossesOnly = false): SafeNode[] {
+export type Detail = 'full' | 'brief' | 'glosses';
+
+/** Untrusted structured content as nodes of allowed elements; every renderer renders only these. */
+export function sanitize(content: unknown, depth = 0, detail: Detail = 'full'): SafeNode[] {
     if (typeof content === 'string') return [content];
-    if (Array.isArray(content)) return content.flatMap((child) => sanitize(child, depth, glossesOnly));
-    if (depth >= maxDepth || typeof content !== 'object' || content === null) return [];
-    const { tag, content: children, data } = content as { tag?: unknown; content?: unknown; data?: unknown };
-    if (typeof tag === 'string' && textOnly.has(tag)) return sanitize(children, depth + 1, glossesOnly);
+    if (Array.isArray(content)) return content.flatMap((child) => sanitize(child, depth, detail));
+    if (depth >= maxDepth || !isRecord(content)) return [];
+    if (detail === 'brief' && isDictionaryDetail(content)) return [];
+    const { tag, content: children } = content;
+    if (typeof tag === 'string' && textOnly.has(tag)) return sanitize(children, depth + 1, detail);
     if (!isSafeTag(tag)) return [];
+    const dataContent = contentKind(content);
+    const glossesOnly = detail === 'glosses';
     if (glossesOnly) {
-        const dataContent = (data as { content?: unknown } | undefined)?.content;
-        if (tag === 'details' || (typeof dataContent === 'string' && extraContent.has(dataContent))) return [];
+        if (
+            tag === 'details' ||
+            isUsageNote(content) ||
+            (typeof dataContent === 'string' && extraContent.has(dataContent))
+        ) {
+            return [];
+        }
     }
-    const kept = sanitize(children, depth + 1, glossesOnly);
+    const kept = sanitize(children, depth + 1, detail);
+    if (detail === 'brief' && typeof dataContent === 'string' && detailContainers.has(dataContent)) {
+        if (kept.length === 0) return [];
+    }
     if (glossesOnly) {
         if (tag !== 'br' && kept.length === 0) return [];
         // A one-item list is just the meaning.
@@ -71,7 +90,7 @@ export function sanitize(content: unknown, depth = 0, glossesOnly = false): Safe
     }
     const attributes: Record<string, number> = {};
     for (const name of allowed[tag]) {
-        const value = (content as Record<string, unknown>)[name];
+        const value = content[name];
         if (Number.isInteger(value) && (value as number) > 0 && (value as number) <= 1000) {
             attributes[name] = value as number;
         }
@@ -79,16 +98,12 @@ export function sanitize(content: unknown, depth = 0, glossesOnly = false): Safe
     return [{ tag, attributes, children: kept }];
 }
 
-export const glossNodes = (gloss: DefinitionGloss, glossesOnly = false): SafeNode[] =>
-    typeof gloss === 'string'
-        ? [gloss]
-        : gloss.type === 'text'
-          ? [gloss.text]
-          : sanitize(gloss.content, 0, glossesOnly);
+export const glossNodes = (gloss: DefinitionGloss, detail: Detail = 'full'): SafeNode[] =>
+    typeof gloss === 'string' ? [gloss] : gloss.type === 'text' ? [gloss.text] : sanitize(gloss.content, 0, detail);
 
 /** A meaning's glosses: one renders as is, several as a numbered list. */
-export const senseNodes = ({ glosses }: Pick<SenseGroup, 'glosses'>, glossesOnly = false): SafeNode[] => {
-    const items = glosses.map((gloss) => glossNodes(gloss, glossesOnly)).filter((nodes) => nodes.length > 0);
+export const senseNodes = ({ glosses }: Pick<SenseGroup, 'glosses'>, detail: Detail = 'full'): SafeNode[] => {
+    const items = glosses.map((gloss) => glossNodes(gloss, detail)).filter((nodes) => nodes.length > 0);
     if (items.length < 2) return items[0] ?? [];
     return [
         { tag: 'ol', attributes: {}, children: items.map((children) => ({ tag: 'li', attributes: {}, children })) },
@@ -114,10 +129,11 @@ export function nodesToHtml(nodes: readonly SafeNode[]): string {
 export const senseHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(senseNodes(sense));
 
 /** Only the meaning as Anki field HTML, for mining: no examples, grammar, etymology or source links. */
-export const glossesHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(senseNodes(sense, true));
+export const glossesHtml = (sense: Pick<SenseGroup, 'glosses'>) => nodesToHtml(senseNodes(sense, 'glosses'));
 
 const nodesText = (nodes: readonly SafeNode[]): string =>
     nodes.map((node) => (typeof node === 'string' ? node : ` ${nodesText(node.children)} `)).join('');
 
 /** A meaning as one line of plain text, for the gloss annotation above a word. */
-export const glossText = (gloss: DefinitionGloss) => nodesText(glossNodes(gloss, true)).replace(/\s+/g, ' ').trim();
+export const glossText = (gloss: DefinitionGloss) =>
+    nodesText(glossNodes(gloss, 'glosses')).replace(/\s+/g, ' ').trim();

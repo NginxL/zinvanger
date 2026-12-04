@@ -769,6 +769,7 @@
         "translationField": "Translation Field",
         "subtitleBackground": "Subtitle background",
         "wordLookup": "Word lookup",
+        "showDictionaryDetails": "Show grammar and etymology in word cards",
         "dictionaryProvider": "Dictionary",
         "dictionaryProviderYomitan": "External Yomitan",
         "dictionaryProviderBuiltIn": "Built-in dictionaries",

@@ -1689,7 +1689,11 @@ export default class Binding {
         this.keyBindings.setKeyBindSet(this, currentSettings.keyBindSet);
         // A refresh that outlived unbind() must not reattach the host's document listeners.
         if (this.subscribed) {
-            this.livingSubtitleHost?.bind({ language: currentSettings.language, themeType: currentSettings.themeType });
+            this.livingSubtitleHost?.bind({
+                language: currentSettings.language,
+                themeType: currentSettings.themeType,
+                showDictionaryDetails: currentSettings.showDictionaryDetails,
+            });
         }
 
         if (currentSettings.streamingSubsDragAndDrop) {

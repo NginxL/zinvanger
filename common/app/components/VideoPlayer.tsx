@@ -2583,6 +2583,7 @@ export default function VideoPlayer({
                 definition={wordCard.definition}
                 mining={wordCard.mining}
                 known={wordCard.known}
+                showDictionaryDetails={settings.showDictionaryDetails}
                 onAction={handleWordCardAction}
             />
         </div>

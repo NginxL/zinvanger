@@ -6,6 +6,7 @@ import { asbLog } from '@project/common/util/log';
 import { beforeAll, describe, expect, it } from '@jest/globals';
 import { analyzeWords, lookup, splitWords } from '@project/common/term-dictionary/lookup';
 import type { Candidate, LookupResult, TermRow, TermSource } from '@project/common/term-dictionary/lookup';
+import { senseHtml } from '@project/common/term-dictionary/render';
 import { openArchive } from '@project/common/term-dictionary/archive';
 import heldOut from '@project/common/term-dictionary/fixtures/nl-held-out.json';
 
@@ -151,6 +152,24 @@ async function report(source: TermSource, name: string, cases: { line: string; w
         expect(candidates(spraken).map((c) => c.form)).toContain('spraken af');
         expect(await best('We spreken af.', 'spreken')).toBe('spreken af -> afspreken');
         expect(await best('Ik ga op vakantie.', 'ga')).not.toContain('opgaan');
+    });
+
+    it('suggests a different single WTY sense for a financial bank and a living-room couch', async () => {
+        const suggested = async (cue: string) => {
+            const result = await click(source, cue, 'bank');
+            if (result.kind !== 'found') throw new Error('Expected bank to be found');
+            expect(result.bestMatches).toHaveLength(1);
+            const { candidate, sense } = result.bestMatches![0];
+            expect(result.candidates[candidate].senses.length).toBeGreaterThan(1);
+            return senseHtml(result.candidates[candidate].senses[sense]);
+        };
+        expect(await suggested('Ik moet naar de bank om geld op te nemen.')).toContain(
+            'a bank (financial institution)'
+        );
+        expect(await suggested('Een nieuwe bank voor de woonkamer.')).toContain('couch');
+        const sofa = await suggested('Ze zaten op de bank naar de tv te kijken.');
+        expect(sofa).toContain('comfortabel bekleed meubelstuk');
+        expect(sofa).not.toContain('harde langwerpige constructie');
     });
 
     it('reports the spike cases and the held-out set', async () => {

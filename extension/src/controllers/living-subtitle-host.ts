@@ -53,6 +53,7 @@ export default class LivingSubtitleHost {
     /** Bumped per render, so a render that awaited a loading frame cannot show an outdated model. */
     private renderGeneration = 0;
     private ownHighlights = new Map<string, readonly Range[]>();
+    private showDictionaryDetails = false;
     private language = 'en';
     private themeType: 'light' | 'dark' = 'dark';
     private bound = false;
@@ -72,10 +73,19 @@ export default class LivingSubtitleHost {
         });
     }
 
-    bind({ language, themeType }: { language: string; themeType: 'light' | 'dark' }) {
+    bind({
+        language,
+        themeType,
+        showDictionaryDetails = false,
+    }: {
+        language: string;
+        themeType: 'light' | 'dark';
+        showDictionaryDetails?: boolean;
+    }) {
         if (language !== this.language) this.unbindFrame(); // the frame loads its strings once
         this.language = language;
         this.themeType = themeType;
+        this.showDictionaryDetails = showDictionaryDetails;
         if (this.bound) {
             this.scheduleUpdate();
             return;
@@ -304,6 +314,7 @@ export default class LivingSubtitleHost {
             themeType: this.themeType,
             word: state.word.text,
             definition: state.definition,
+            showDictionaryDetails: this.showDictionaryDetails,
             mining: state.mining,
             known: state.known,
             maxWidth: Math.max(0, visibleRight - visibleLeft),
