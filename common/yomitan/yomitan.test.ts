@@ -242,6 +242,26 @@ describe('Yomitan', () => {
         expect(fetcher.fetch).toHaveBeenCalledTimes(2);
     });
 
+    it('reports a readable timeout message directly and gives bulk actions longer than 5s', async () => {
+        jest.useFakeTimers();
+        const fetcher = new MockFetcher();
+        const stalledVersion = deferred<{ version: string }>();
+        const slowBulk = deferred<TestTokenizeResult[]>();
+        fetcher.fetch.mockReturnValueOnce(stalledVersion.promise).mockReturnValueOnce(slowBulk.promise);
+        const yomitan = new Yomitan(testDictionaryTrack(), fetcher);
+
+        const versionCheck = expect(yomitan.version()).rejects.toThrow(
+            'Yomitan API request timed out for yomitanVersion'
+        );
+        await jest.advanceTimersByTimeAsync(5_000);
+        await versionCheck;
+
+        const bulk = yomitan.tokenizeBulk(['alpha']);
+        await jest.advanceTimersByTimeAsync(6_000);
+        slowBulk.resolve([makeTokenizeResult({ content: [[makeTokenPart({ text: 'alpha', reading: '' })]] })]);
+        await expect(bulk).resolves.toEqual([[{ text: 'alpha', reading: '' }]]);
+    });
+
     it('reports parser-specific bulk annotation support after capability negotiation', async () => {
         const scanningFetcher = new MockFetcher();
         scanningFetcher.fetch.mockResolvedValue({ version: '26.4.6' });
